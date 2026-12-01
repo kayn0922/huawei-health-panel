@@ -6178,6 +6178,12 @@ dialog.body-detail-sheet.is-closing .body-sheet-surface { animation: bodySheetOu
 .body-sheet-heading strong { font-size: 17px; color: var(--text); }
 .body-sheet-heading span { font-size: 11px; color: var(--text-3); }
 .body-sheet-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 14px 14px calc(28px + var(--safe-bottom)); }
+.body-sheet-scroll .body-seg-mode { margin-bottom: 12px; }
+
+/* Sheet header picks up the page's own 日/周/月/6个月/年 segment + period stepper so
+   every body detail screen pages through time the same way. */
+.body-sheet-window { display: grid; gap: 8px; margin-bottom: 14px; }
+.body-sheet-window .period-stepper { margin: 0; }
 
 .body-range-row { display: flex; gap: 5px; padding: 4px; margin-bottom: 14px; border-radius: 12px; background: var(--seg-bg); }
 .body-range-btn { flex: 1; border: 0; border-radius: 9px; padding: 8px 4px; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 650; cursor: pointer; }
@@ -6187,7 +6193,8 @@ dialog.body-detail-sheet.is-closing .body-sheet-surface { animation: bodySheetOu
 .body-trend-summary span { font-size: 11px; color: var(--text-3); }
 .body-trend-summary strong { font-size: 34px; font-weight: 750; line-height: 1; font-variant-numeric: tabular-nums; }
 .body-trend-summary strong small { font-size: 13px; color: var(--text-3); margin-left: 3px; }
-.body-trend-change { padding-bottom: 3px; }
+.body-trend-change { padding-bottom: 3px; display: grid; gap: 3px; justify-items: end; }
+.body-trend-change-note { font-size: 10px; color: var(--text-3); }
 .body-trend-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .body-trend-stats > div { display: grid; gap: 4px; padding: 10px 5px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); text-align: center; }
 .body-trend-stats span { font-size: 10px; color: var(--text-3); }
