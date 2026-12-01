@@ -184,11 +184,25 @@ def import_snapshot(
                             "sync_meta": meta,
                         })
                         vitals = extract_vitals(source_db, timezone, now_ms, min_mod_ms, hourly_start_ms)
+                        # Body-scale data is written sparsely and its modified_time may be far
+                        # older than the last sync cursor (e.g. on app upgrade, or when the
+                        # scale was used offline). If the target table is empty or nearly so,
+                        # re-extract the full history once so old weigh-ins are not lost.
+                        try:
+                            body_existing = target.execute(
+                                "SELECT COUNT(*) FROM body_measurements;"
+                            ).fetchone()[0]
+                        except sqlite3.Error:
+                            body_existing = 0
+                        if body_existing < 10:
+                            body_min_mod, body_window = None, None
+                        else:
+                            body_min_mod, body_window = min_mod_ms, window_start_ms
                         upsert_batch(target, {
                             "vitals_points": vitals,
                             "ecg_records": extract_ecg(source_db, timezone, now_ms),
                             "body_measurements": extract_body_measurements(
-                                source_db, timezone, now_ms, min_mod_ms, window_start_ms
+                                source_db, timezone, now_ms, body_min_mod, body_window
                             ),
                         })
                         with target:
