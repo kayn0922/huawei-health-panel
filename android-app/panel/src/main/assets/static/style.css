@@ -6138,7 +6138,8 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 .body-silhouette-date { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .body-silhouette-stage { display: grid; place-items: center; padding: 4px 0 2px; }
 .body-silhouette-svg { display: block; width: 100%; max-width: 236px; height: auto; overflow: visible; }
-.body-part { cursor: pointer; }
+.body-part { cursor: pointer; outline: none; }
+.body-part:focus { outline: none; }
 .body-part path { transition: filter .15s ease; }
 .body-part:active path { filter: brightness(1.06); }
 .body-part-value { font-size: 12.5px; font-weight: 700; fill: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -.2px; pointer-events: none; }

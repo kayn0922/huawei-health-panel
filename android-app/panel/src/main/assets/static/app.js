@@ -6737,7 +6737,7 @@
         <div class="section-head"><h2>${escapeHtml(meta.label)}记录</h2><span>${records.length} 条</span></div>
         <div class="card grouped-card body-record-list">${rows || '<div class="card-note">该区间暂无记录</div>'}</div>
         <p class="card-note">可切换日 / 周 / 月 / 6个月 / 年，或左右翻动区间，查看不同时间段的${escapeHtml(meta.label)}；数据点与记录都能打开当次完整测量。</p>`;
-      bodySheetUpdate(dialog, `${meta.label}趋势`, `${windowLabel} · ${points.length} 条记录`, html, () => closeBodySheet());
+      bodySheetUpdate(dialog, `${meta.label}趋势`, `${windowLabel} · ${points.length} 个数据点`, html, () => closeBodySheet());
 
       bindBodySheetWindow(dialog, payload,
         (next) => load(next, null),
@@ -7163,7 +7163,7 @@
         <div class="section-head"><h2>${escapeHtml(meta.label)}记录</h2><span>${records.length} 条</span></div>
         <div class="card grouped-card body-record-list">${rows || '<div class="card-note">该区间暂无该部位数据</div>'}</div>
         <p class="card-note">分段成分由体脂秤称重时算出；上方三个数值取 ${escapeHtml(windowLabel)} 内最近一次测量，切换时间范围或左右翻页可查看该部位的历史变化。</p>`;
-      bodySheetUpdate(dialog, `${meta.label}趋势`, `${windowLabel} · ${points.length} 条`, html, () => closeBodySheet());
+      bodySheetUpdate(dialog, `${meta.label}趋势`, `${windowLabel} · ${points.length} 个数据点`, html, () => closeBodySheet());
 
       bindBodySheetWindow(dialog, payload,
         (next) => load(next, null),
