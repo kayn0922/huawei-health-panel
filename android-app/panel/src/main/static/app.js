@@ -6797,7 +6797,7 @@
     const weightMeta = bodyMetricMeta("weight_kg", cardMap.weight_kg);
 
     body.innerHTML = `<div class="body-page">
-      <div class="apple-chart-card body-hero-card">
+      <div class="apple-chart-card body-hero-card" data-body-metric="weight_kg" role="button" tabindex="0" aria-label="查看体重趋势">
         <div class="body-hero-date">${escapeHtml(heroDate.short)}</div>
         <div class="body-hero-main">
           <strong class="body-hero-value">${escapeHtml(hero.primary || (Number.isFinite(Number(latest.weight_kg)) ? fmtNum(latest.weight_kg, 2) : "—"))}<span class="body-hero-unit">${escapeHtml(hero.unit || "kg")}</span></strong>
@@ -6825,6 +6825,12 @@
 
     body.querySelectorAll("[data-body-metric]").forEach((btn) => {
       btn.onclick = () => openBodyTrendSheet(btn.dataset.bodyMetric, data, btn);
+      btn.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          btn.click();
+        }
+      };
     });
     body.querySelectorAll("[data-body-record]").forEach((btn) => {
       btn.onclick = () => openBodyRecordSheet(records[Number(btn.dataset.bodyRecord)], data, null, () => closeBodySheet());
