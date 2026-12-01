@@ -201,6 +201,16 @@ CREATE TABLE IF NOT EXISTS body_measurements (
     height_cm REAL,
     impedance_ohm REAL,
     segment_impedance_json TEXT,
+    left_arm_muscle_kg REAL,
+    right_arm_muscle_kg REAL,
+    trunk_muscle_kg REAL,
+    left_leg_muscle_kg REAL,
+    right_leg_muscle_kg REAL,
+    left_arm_fat_kg REAL,
+    right_arm_fat_kg REAL,
+    trunk_fat_kg REAL,
+    left_leg_fat_kg REAL,
+    right_leg_fat_kg REAL,
     extra_json TEXT,
     updated_at_ms INTEGER NOT NULL
 );
@@ -256,8 +266,21 @@ BODY_COLS = [
     "body_fat_mass_kg", "muscle_mass_kg", "skeletal_muscle_mass_kg",
     "moisture_kg", "moisture_rate", "bone_salt_kg", "protein_rate",
     "basal_metabolism_kcal", "visceral_fat_level", "body_score", "body_age",
-    "height_cm", "impedance_ohm", "segment_impedance_json", "extra_json",
-    "updated_at_ms",
+    "height_cm", "impedance_ohm", "segment_impedance_json",
+    "left_arm_muscle_kg", "right_arm_muscle_kg", "trunk_muscle_kg",
+    "left_leg_muscle_kg", "right_leg_muscle_kg",
+    "left_arm_fat_kg", "right_arm_fat_kg", "trunk_fat_kg",
+    "left_leg_fat_kg", "right_leg_fat_kg",
+    "extra_json", "updated_at_ms",
+]
+
+# Segmental composition columns added in v1.3.0, kept in one place so the CREATE
+# TABLE and the ALTER-based migration can never drift apart.
+BODY_SEG_COMP_COLS = [
+    "left_arm_muscle_kg", "right_arm_muscle_kg", "trunk_muscle_kg",
+    "left_leg_muscle_kg", "right_leg_muscle_kg",
+    "left_arm_fat_kg", "right_arm_fat_kg", "trunk_fat_kg",
+    "left_leg_fat_kg", "right_leg_fat_kg",
 ]
 
 
@@ -303,11 +326,27 @@ def _migrate_schema(con: sqlite3.Connection) -> None:
                 height_cm REAL,
                 impedance_ohm REAL,
                 segment_impedance_json TEXT,
+                left_arm_muscle_kg REAL,
+                right_arm_muscle_kg REAL,
+                trunk_muscle_kg REAL,
+                left_leg_muscle_kg REAL,
+                right_leg_muscle_kg REAL,
+                left_arm_fat_kg REAL,
+                right_arm_fat_kg REAL,
+                trunk_fat_kg REAL,
+                left_leg_fat_kg REAL,
+                right_leg_fat_kg REAL,
                 extra_json TEXT,
                 updated_at_ms INTEGER NOT NULL
             );
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_body_date ON body_measurements(date);")
+    else:
+        # Segmental composition landed in v1.3.0; older databases need the columns
+        # added before the importer can write them.
+        for col in BODY_SEG_COMP_COLS:
+            if col not in body_cols:
+                con.execute(f"ALTER TABLE body_measurements ADD COLUMN {col} REAL;")
     con.commit()
 
 

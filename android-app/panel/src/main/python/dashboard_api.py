@@ -2715,6 +2715,16 @@ BODY_RECORD_FIELDS: tuple[tuple[str, int], ...] = (
     ("body_fat_mass_kg", 2),
 )
 
+# Segmental body composition the scale already solved from its own impedance model.
+# (part_key, label, muscle_column, fat_column) — rendered as a body silhouette.
+BODY_SEGMENT_PARTS: tuple[tuple[str, str, str, str], ...] = (
+    ("left_arm", "左臂", "left_arm_muscle_kg", "left_arm_fat_kg"),
+    ("right_arm", "右臂", "right_arm_muscle_kg", "right_arm_fat_kg"),
+    ("trunk", "躯干", "trunk_muscle_kg", "trunk_fat_kg"),
+    ("left_leg", "左腿", "left_leg_muscle_kg", "left_leg_fat_kg"),
+    ("right_leg", "右腿", "right_leg_muscle_kg", "right_leg_fat_kg"),
+)
+
 
 def _body_record(row: dict[str, Any]) -> dict[str, Any]:
     rec: dict[str, Any] = {
@@ -2733,9 +2743,71 @@ def _body_record(row: dict[str, Any]) -> dict[str, Any]:
     segments = row.get("segment_impedance_json")
     rec["has_segments"] = bool(segments)
     rec["segment_impedance"] = json.loads(segments) if segments else None
+    for _key, _label, mcol, fcol in BODY_SEGMENT_PARTS:
+        if row.get(mcol) is not None:
+            rec[mcol] = round(float(row[mcol]), 2)
+        if row.get(fcol) is not None:
+            rec[fcol] = round(float(row[fcol]), 2)
     extra = row.get("extra_json")
     rec["extra"] = json.loads(extra) if extra else None
     return rec
+
+
+def _build_body_segments(row: dict[str, Any]) -> dict[str, Any] | None:
+    """Shape the newest weigh-in into a body-silhouette payload.
+
+    Percentages are share-of-segment (muscle vs fat inside that body part), not
+    share of the whole body, so they read the same way a scale report does.
+    """
+    parts: list[dict[str, Any]] = []
+    total_muscle = 0.0
+    total_fat = 0.0
+    have_any = False
+    for key, label, mcol, fcol in BODY_SEGMENT_PARTS:
+        muscle = row.get(mcol)
+        fat = row.get(fcol)
+        if muscle is None and fat is None:
+            continue
+        have_any = True
+        muscle = float(muscle) if muscle is not None else None
+        fat = float(fat) if fat is not None else None
+        total_muscle += muscle or 0.0
+        total_fat += fat or 0.0
+        local = (muscle or 0.0) + (fat or 0.0)
+        parts.append({
+            "key": key,
+            "label": label,
+            "muscle_kg": round(muscle, 2) if muscle is not None else None,
+            "fat_kg": round(fat, 2) if fat is not None else None,
+            "muscle_pct": round((muscle or 0.0) / local * 100.0, 1) if local > 0 else None,
+            "fat_pct": round((fat or 0.0) / local * 100.0, 1) if local > 0 else None,
+        })
+    if not have_any:
+        return None
+
+    by_key = {p["key"]: p for p in parts}
+
+    def _gap(a: str, b: str, field: str) -> float | None:
+        pa, pb = by_key.get(a), by_key.get(b)
+        if not pa or not pb:
+            return None
+        va, vb = pa.get(field), pb.get(field)
+        if va is None or vb is None:
+            return None
+        return round(abs(va - vb), 2)
+
+    return {
+        "available": True,
+        "date": row.get("date"),
+        "start_iso": row.get("start_iso"),
+        "parts": parts,
+        "total_muscle_kg": round(total_muscle, 2),
+        "total_fat_kg": round(total_fat, 2),
+        "balance": {
+            "arm_diff_kg": _gap("left_arm", "right_arm", "muscle_kg"),
+            "leg_diff_kg": _gap("left_leg", "right_leg", "muscle_kg"),
+        },
+    }
 
 
 def _body_table_exists(con: sqlite3.Connection) -> bool:
@@ -2746,16 +2818,24 @@ def _body_table_exists(con: sqlite3.Connection) -> bool:
         return False
 
 
-def get_body_measurements(db_path: str | Path, days: int = 365) -> dict[str, Any]:
-    """Return body-composition trends, latest metrics and recent weigh-in records."""
+def get_body_measurements(
+    db_path: str | Path, days: int = 365, end_date: str | None = None
+) -> dict[str, Any]:
+    """Return body-composition data for a single date window.
+
+    ``days`` sets the window length and ``end_date`` ("YYYY-MM-DD") lets the UI page
+    back through history the way the other metric screens do. Cards, hero, records
+    and the body silhouette all describe that window only, so switching 日/周/月/
+    6个月/年 shows a genuinely different slice instead of a truncated full history.
+    """
     if not Path(db_path).exists():
         return {"empty": True}
     con = open_health_db(db_path, readonly=True)
     try:
         if not _body_table_exists(con):
             return {"empty": True}
-        total = con.execute("SELECT COUNT(*) FROM body_measurements;").fetchone()[0]
-        if not total:
+        lifetime_total = con.execute("SELECT COUNT(*) FROM body_measurements;").fetchone()[0]
+        if not lifetime_total:
             return {"empty": True}
 
         bounds = con.execute(
@@ -2765,20 +2845,32 @@ def get_body_measurements(db_path: str | Path, days: int = 365) -> dict[str, Any
             "SELECT * FROM body_measurements ORDER BY start_ms ASC;"
         ).fetchall()]
 
-        # Latest non-null value for each metric (may come from different weigh-ins).
+        first_day = dt.date.fromisoformat(bounds["min_d"])
+        last_day = dt.date.fromisoformat(bounds["max_d"])
+        if end_date:
+            try:
+                window_end = dt.date.fromisoformat(end_date)
+            except ValueError:
+                window_end = last_day
+        else:
+            window_end = last_day
+        window_end = min(max(window_end, first_day), last_day)
+        window_start = window_end - dt.timedelta(days=max(1, days) - 1)
+
+        window_rows = [
+            r for r in rows
+            if window_start <= dt.date.fromisoformat(r["date"]) <= window_end
+        ]
+
+        # Latest non-null value for each metric inside the window.
         latest: dict[str, Any] = {}
         latest_date: dict[str, str] = {}
         for col, _label, _unit, ndigits in BODY_METRIC_FIELDS:
-            for r in reversed(rows):
+            for r in reversed(window_rows):
                 if r.get(col) is not None:
                     latest[col] = round(float(r[col]), ndigits)
                     latest_date[col] = r["date"]
                     break
-
-        # Trend series limited to the requested window (based on the newest weigh-in date).
-        max_date = dt.date.fromisoformat(bounds["max_d"])
-        min_date = max_date - dt.timedelta(days=max(0, days) - 1)
-        window_rows = [r for r in rows if dt.date.fromisoformat(r["date"]) >= min_date]
 
         series: dict[str, list[dict[str, Any]]] = {}
         for col, _label, _unit, ndigits in BODY_METRIC_FIELDS:
@@ -2797,15 +2889,35 @@ def get_body_measurements(db_path: str | Path, days: int = 365) -> dict[str, Any
                     "value": latest[col], "date": latest_date.get(col),
                 })
 
-        records = [_body_record(r) for r in reversed(rows[-60:])]
-        latest_record = _body_record(rows[-1])
+        window_records = list(reversed(window_rows[-60:]))
+        records = [_body_record(r) for r in window_records]
+        latest_record = _body_record(window_rows[-1]) if window_rows else None
 
-        # Hero = latest weight reading, with the change since the previous
-        # weigh-in when both readings are available.
+        # Segmental composition: use the newest weigh-in in the window that actually
+        # carries the 5-segment values (some sessions are weight-only).
+        seg_row = next(
+            (r for r in reversed(window_rows)
+             if any(r.get(mcol) is not None for _k, _l, mcol, _f in BODY_SEGMENT_PARTS)),
+            None,
+        )
+        segments = _build_body_segments(seg_row) if seg_row else None
+
+        segment_series: dict[str, list[dict[str, Any]]] = {}
+        for _key, _label, mcol, fcol in BODY_SEGMENT_PARTS:
+            for col in (mcol, fcol):
+                pts = [
+                    {"date": r["date"], "value": round(float(r[col]), 2)}
+                    for r in window_rows if r.get(col) is not None
+                ]
+                if pts:
+                    segment_series[col] = pts
+
+        # Hero = latest weight reading in the window, with the change since the
+        # previous weigh-in inside the same window.
         hero = None
         if "weight_kg" in latest:
-            weight_dates = [r for r in rows if r.get("weight_kg") is not None]
-            prev_weight = float(weight_dates[-2]["weight_kg"]) if len(weight_dates) > 1 else None
+            weight_rows = [r for r in window_rows if r.get("weight_kg") is not None]
+            prev_weight = float(weight_rows[-2]["weight_kg"]) if len(weight_rows) > 1 else None
             delta = round(latest["weight_kg"] - prev_weight, 2) if prev_weight is not None else None
             hero = {
                 "kicker": "最近一次体重",
@@ -2814,19 +2926,26 @@ def get_body_measurements(db_path: str | Path, days: int = 365) -> dict[str, Any
                 "date": latest_date.get("weight_kg"),
                 "delta": delta,
                 "prev_value": round(prev_weight, 2) if prev_weight is not None else None,
-                "range_label": f"{bounds['min_d']} 至 {bounds['max_d']} · 共 {total} 次称量",
+                "range_label": f"{window_start.isoformat()} 至 {window_end.isoformat()} · 共 {len(window_rows)} 次称量",
             }
 
         return {
             "empty": False,
-            "total": total,
+            "total": len(window_rows),
+            "lifetime_total": lifetime_total,
             "db_min_date": bounds["min_d"],
             "db_max_date": bounds["max_d"],
+            "window_start": window_start.isoformat(),
+            "window_end": window_end.isoformat(),
+            "has_prev_window": window_start > first_day,
+            "has_next_window": window_end < last_day,
             "days": days,
             "hero": hero,
             "latest_record": latest_record,
             "cards": cards,
             "series": series,
+            "segments": segments,
+            "segment_series": segment_series,
             "records": records,
         }
     finally:

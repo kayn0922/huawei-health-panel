@@ -56,6 +56,27 @@ BODY_SEGMENT_TYPES: dict[int, str] = {
     2086: "RHLFHF", 2087: "RHRFHF", 2088: "LFRFHF",
 }
 
+# Segmental *composition* (kg) already solved by Huawei's own BIA model, so the app
+# never has to invert the impedance values itself (that would need the vendor's
+# proprietary regression coefficients). Verified on 300 real weigh-ins:
+#   2060+2061+2062+2063+2064 == 2053 (skeletal muscle)  max error 0.04 kg
+#   2065+2066+2067+2068+2069 == 2031 (fat mass)          max error 0.08 kg
+# Order is legs -> arms -> trunk (legs and arms come in left/right pairs, trunk is
+# the single largest segment), which matches the observed magnitudes on a ~84 kg
+# adult: leg muscle ~10 kg, arm muscle ~3.7 kg, trunk muscle ~7 kg.
+BODY_SEG_COMP_TYPES: dict[int, tuple[str, int]] = {
+    2060: ("left_leg_muscle_kg", 3),
+    2061: ("right_leg_muscle_kg", 3),
+    2062: ("left_arm_muscle_kg", 3),
+    2063: ("right_arm_muscle_kg", 3),
+    2064: ("trunk_muscle_kg", 3),
+    2065: ("left_leg_fat_kg", 3),
+    2066: ("right_leg_fat_kg", 3),
+    2067: ("left_arm_fat_kg", 3),
+    2068: ("right_arm_fat_kg", 3),
+    2069: ("trunk_fat_kg", 3),
+}
+
 # All body-related type_ids we scan for, so a group is only emitted when a real
 # weight reading (2004) anchors it.
 BODY_ALL_TYPES: set[int] = set(BODY_CORE_TYPES) | set(BODY_SEGMENT_TYPES) | {
@@ -375,6 +396,10 @@ def extract_body_measurements(
             if tid in points:
                 row[col] = round(points[tid], ndigits)
 
+        for tid, (col, ndigits) in BODY_SEG_COMP_TYPES.items():
+            if tid in points:
+                row[col] = round(points[tid], ndigits)
+
         segments = {name: round(points[tid], 1)
                     for tid, name in BODY_SEGMENT_TYPES.items() if tid in points}
         row["segment_impedance_json"] = (
@@ -382,7 +407,10 @@ def extract_body_measurements(
         )
 
         extra = {str(tid): round(points[tid], 3)
-                 for tid in points if tid not in BODY_CORE_TYPES and tid not in BODY_SEGMENT_TYPES}
+                 for tid in points
+                 if tid not in BODY_CORE_TYPES
+                 and tid not in BODY_SEGMENT_TYPES
+                 and tid not in BODY_SEG_COMP_TYPES}
         row["extra_json"] = (
             json.dumps(extra, ensure_ascii=False, separators=(",", ":")) if extra else None
         )

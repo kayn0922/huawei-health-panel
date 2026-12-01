@@ -6118,6 +6118,53 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 .body-record-value small { font-size: 10px; color: var(--text-3); margin-left: 2px; }
 .body-record-chevron { font-size: 22px; color: var(--text-3); }
 
+/* ---- Body overview card: scope segment + period stepper + hero + trend ---- */
+.body-overview { display: block; padding: 12px 15px 14px; margin-top: 12px; }
+.body-overview .period-stepper { margin-bottom: 9px; }
+.body-overview-kicker { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.body-hero-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; margin: 3px 0 6px; }
+.body-overview .body-hero-value { font-size: 42px; color: var(--body-primary); }
+.body-overview-foot { margin: 0; font-size: 11px; color: var(--text-3); }
+.body-overview-chart { margin: 6px -6px 0; }
+.body-overview-more { margin-top: 10px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 0; border-radius: 12px; background: var(--surface-2); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
+.body-overview-more span { font-size: 18px; line-height: 1; color: var(--text-3); }
+
+/* ---- Body silhouette (segmental muscle / fat) ---- */
+.body-silhouette-card { padding: 12px 14px 14px; }
+.body-silhouette-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.body-seg-mode { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--seg-bg); }
+.body-seg-mode button { border: 0; border-radius: 8px; padding: 5px 15px; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 650; cursor: pointer; }
+.body-seg-mode button.active { background: var(--seg-active); color: var(--text); box-shadow: var(--seg-shadow); }
+.body-silhouette-date { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.body-silhouette-stage { display: grid; place-items: center; padding: 2px 0; }
+.body-silhouette-svg { display: block; width: 100%; max-width: 208px; height: auto; }
+.body-part { cursor: pointer; }
+.body-part:active rect { opacity: .72; }
+.body-part-value { font-size: 9.5px; font-weight: 700; fill: var(--text); font-variant-numeric: tabular-nums; pointer-events: none; paint-order: stroke; stroke: var(--surface); stroke-width: 2.2px; stroke-linejoin: round; }
+.body-silhouette-totals { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 6px 2px 10px; border-bottom: 1px solid var(--border); }
+.body-silhouette-totals > span { display: inline-flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--text-3); }
+.body-silhouette-totals strong { font-size: 16px; color: var(--text); font-variant-numeric: tabular-nums; }
+.body-silhouette-totals strong small { font-size: 10px; color: var(--text-3); margin-left: 2px; }
+.body-silhouette-balance { font-size: 11px; color: var(--text-3); }
+.body-seg-table { display: grid; }
+.body-seg-row { display: grid; grid-template-columns: 1fr 1fr 1fr .8fr; align-items: center; gap: 6px; padding: 9px 2px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.body-seg-row:last-child { border-bottom: 0; }
+.body-seg-row:active { background: var(--surface-hover); }
+.body-seg-name { font-size: 13px; font-weight: 600; }
+.body-seg-table .body-seg-muscle,
+.body-seg-table .body-seg-fat,
+.body-seg-table .body-seg-pct { text-align: right; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.body-seg-table .body-seg-muscle.is-active { color: var(--body-green); font-weight: 700; }
+.body-seg-table .body-seg-fat.is-active { color: var(--body-warm); font-weight: 700; }
+.body-seg-muscle small, .body-seg-fat small { font-size: 9px; color: var(--text-3); margin-left: 1px; }
+.body-seg-row.is-head { padding-top: 10px; padding-bottom: 6px; border-bottom: 0; cursor: default; }
+.body-seg-row.is-head > span { font-size: 10px; font-weight: 600; color: var(--text-3); }
+.body-seg-detail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.body-seg-detail > div { display: grid; gap: 4px; padding: 10px 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); text-align: center; }
+.body-seg-detail span { font-size: 10px; color: var(--text-3); }
+.body-seg-detail strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.body-seg-detail strong small { font-size: 9px; color: var(--text-3); margin-left: 1px; }
+
 /* Full-screen body detail sheets (trend / single measurement) */
 dialog.body-detail-sheet { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: var(--text); overflow: hidden; }
 dialog.body-detail-sheet::backdrop { background: rgba(0, 0, 0, .55); }

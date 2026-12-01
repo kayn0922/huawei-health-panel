@@ -372,7 +372,11 @@ def request(database, path, query):
                     detail["latest_ecg"] = next(iter(list_records(database, days=1, include_preview=True)["records"]), None)
                 return _reply(200, detail)
             if path == "/api/v1/dashboard/body":
-                return _reply(200, get_body_measurements(database, int(arg("days", "365"))))
+                return _reply(200, get_body_measurements(
+                    database,
+                    int(arg("days", "180")),
+                    arg("end", "") or None,
+                ))
             if path == "/api/v1/dashboard/day":
                 return _reply(200, get_day_detail(database, date_str=arg("date")))
             if path == "/api/v1/dashboard/workouts":
