@@ -6137,7 +6137,7 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 .body-comp-center { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1px; text-align: center; }
 .body-comp-center small { font-size: 9px; color: var(--text-3); }
 .body-comp-center strong { font-size: 16px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -.3px; }
-.body-comp-center strong + small { margin-top: -1px; }
+.body-comp-center strong i { font-style: normal; font-size: 9px; font-weight: 600; color: var(--text-3); margin-left: 2px; }
 .body-comp-legend { display: grid; gap: 2px; }
 .body-comp-row { display: grid; grid-template-columns: 8px 1fr auto auto; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .body-comp-row:last-child { border-bottom: 0; }

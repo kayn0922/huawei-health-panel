@@ -6962,7 +6962,7 @@
           <circle cx="60" cy="60" r="44" fill="none" stroke="var(--body-track)" stroke-width="13"/>
           ${arcs}
         </svg>
-        <span class="body-comp-center"><small>体重</small><strong>${fmtNum(composition.weight_kg, 2)}</strong><small>kg</small></span>
+        <span class="body-comp-center"><small>体重</small><strong>${fmtNum(composition.weight_kg, 2)}<i>kg</i></strong></span>
       </div>
       <div class="body-comp-legend">${rows}</div>
     </div>`;

@@ -86,6 +86,12 @@ BODY_SEG_COMP_TYPES: dict[int, tuple[str, int]] = {
 
 # All body-related type_ids we scan for, so a group is only emitted when a real
 # weight reading (2004) anchors it.
+# Version of the body_measurements column set. Bumped whenever new type_ids start
+# being written as columns: the importer compares it with the value stored in
+# sync_meta and re-extracts the whole weigh-in history on upgrade, otherwise old
+# rows keep NULL in the new columns (the incremental cursor never revisits them).
+BODY_IMPORT_VERSION = 4
+
 BODY_ALL_TYPES: set[int] = set(BODY_CORE_TYPES) | set(BODY_SEGMENT_TYPES) | {
     2002, 2051, 2054, 2055, 2059, 2060, 2061, 2062, 2063, 2064,
     2065, 2066, 2067, 2068, 2069, 2070, 2072, 2075, 2090,

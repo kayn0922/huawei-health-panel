@@ -23,6 +23,7 @@ from research_records import VASCULAR
 import vascular_research as vascular
 import respiratory_research as respiratory
 from health_import import (
+    BODY_IMPORT_VERSION,
     extract_body_measurements, extract_daily_summary, extract_devices, extract_ecg,
     extract_sleep_sessions, extract_vitals, extract_workouts,
 )
@@ -164,11 +165,22 @@ def import_snapshot(
                         "last_synced_iso": now.isoformat(timespec="seconds"),
                         "last_mode": str(mode_label or "本机导入"),
                         "last_source_modified_ms": str(max_mod_ms),
+                        "body_import_version": str(BODY_IMPORT_VERSION),
                     }
                     if source_db_signature:
                         meta["source_db_signature"] = str(source_db_signature)
 
                     with closing(open_health_db(temporary)) as target:
+                        # Body-column set version: a mismatch means the app was upgraded and
+                        # older weigh-ins still carry NULL in the newly added columns, so the
+                        # full history has to be re-extracted once.
+                        try:
+                            row = target.execute(
+                                "SELECT value FROM sync_meta WHERE key='body_import_version';"
+                            ).fetchone()
+                            body_prev_version = int(row[0]) if row else 0
+                        except (sqlite3.Error, TypeError, ValueError):
+                            body_prev_version = 0
                         workouts, workout_stats = extract_workouts(
                             source_db, timezone, now_ms, True, window_start_ms, min_mod_ms
                         )
@@ -194,7 +206,7 @@ def import_snapshot(
                             ).fetchone()[0]
                         except sqlite3.Error:
                             body_existing = 0
-                        if body_existing < 10:
+                        if body_existing < 10 or body_prev_version < BODY_IMPORT_VERSION:
                             body_min_mod, body_window = None, None
                         else:
                             body_min_mod, body_window = min_mod_ms, window_start_ms
