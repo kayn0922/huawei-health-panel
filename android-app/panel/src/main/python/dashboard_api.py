@@ -2692,17 +2692,50 @@ BODY_METRIC_FIELDS: tuple[tuple[str, str, str, int], ...] = (
     # (column, label, unit, round_digits)
     ("weight_kg", "体重", "kg", 2),
     ("body_fat_rate", "体脂率", "%", 1),
+    ("body_fat_mass_kg", "脂肪量", "kg", 2),
     ("muscle_mass_kg", "肌肉量", "kg", 2),
     ("skeletal_muscle_mass_kg", "骨骼肌量", "kg", 2),
     ("bmi", "BMI", "", 1),
     ("moisture_rate", "水分率", "%", 1),
+    ("moisture_kg", "水分量", "kg", 2),
     ("basal_metabolism_kcal", "基础代谢", "kcal/天", 0),
     ("visceral_fat_level", "内脏脂肪等级", "", 0),
     ("bone_salt_kg", "骨盐量", "kg", 2),
     ("protein_rate", "蛋白质率", "%", 1),
     ("body_score", "身体得分", "分", 0),
     ("body_age", "身体年龄", "岁", 0),
+    ("height_cm", "身高", "cm", 1),
+    ("impedance_ohm", "阻抗", "Ω", 1),
 )
+
+# Numeric columns carried on every weigh-in record. Cards/trends use the subset
+# above; record details expose everything the scale actually wrote.
+BODY_RECORD_FIELDS: tuple[tuple[str, int], ...] = (
+    *( (col, digits) for col, _label, _unit, digits in BODY_METRIC_FIELDS ),
+    ("body_fat_mass_kg", 2),
+)
+
+
+def _body_record(row: dict[str, Any]) -> dict[str, Any]:
+    rec: dict[str, Any] = {
+        "start_ms": row.get("start_ms"),
+        "date": row.get("date"),
+        "start_iso": row.get("start_iso"),
+    }
+    seen: set[str] = set()
+    for col, digits in BODY_RECORD_FIELDS:
+        if col in seen:
+            continue
+        seen.add(col)
+        value = row.get(col)
+        if value is not None:
+            rec[col] = round(float(value), digits)
+    segments = row.get("segment_impedance_json")
+    rec["has_segments"] = bool(segments)
+    rec["segment_impedance"] = json.loads(segments) if segments else None
+    extra = row.get("extra_json")
+    rec["extra"] = json.loads(extra) if extra else None
+    return rec
 
 
 def _body_table_exists(con: sqlite3.Connection) -> bool:
@@ -2764,25 +2797,23 @@ def get_body_measurements(db_path: str | Path, days: int = 365) -> dict[str, Any
                     "value": latest[col], "date": latest_date.get(col),
                 })
 
-        records = []
-        for r in reversed(rows[-60:]):
-            rec = {"date": r["date"], "start_iso": r["start_iso"]}
-            for col, label, unit, ndigits in BODY_METRIC_FIELDS:
-                if r.get(col) is not None:
-                    rec[col] = round(float(r[col]), ndigits)
-            segments = r.get("segment_impedance_json")
-            rec["has_segments"] = bool(segments)
-            rec["segment_impedance"] = json.loads(segments) if segments else None
-            records.append(rec)
+        records = [_body_record(r) for r in reversed(rows[-60:])]
+        latest_record = _body_record(rows[-1])
 
-        # Hero = latest weight reading.
+        # Hero = latest weight reading, with the change since the previous
+        # weigh-in when both readings are available.
         hero = None
         if "weight_kg" in latest:
+            weight_dates = [r for r in rows if r.get("weight_kg") is not None]
+            prev_weight = float(weight_dates[-2]["weight_kg"]) if len(weight_dates) > 1 else None
+            delta = round(latest["weight_kg"] - prev_weight, 2) if prev_weight is not None else None
             hero = {
                 "kicker": "最近一次体重",
                 "primary": f"{latest['weight_kg']:.2f}",
                 "unit": "kg",
                 "date": latest_date.get("weight_kg"),
+                "delta": delta,
+                "prev_value": round(prev_weight, 2) if prev_weight is not None else None,
                 "range_label": f"{bounds['min_d']} 至 {bounds['max_d']} · 共 {total} 次称量",
             }
 
@@ -2793,6 +2824,7 @@ def get_body_measurements(db_path: str | Path, days: int = 365) -> dict[str, Any
             "db_max_date": bounds["max_d"],
             "days": days,
             "hero": hero,
+            "latest_record": latest_record,
             "cards": cards,
             "series": series,
             "records": records,
