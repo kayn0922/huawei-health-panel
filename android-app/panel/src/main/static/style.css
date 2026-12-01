@@ -6051,7 +6051,7 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 .body-page { color: var(--text); }
 .body-page .section-head > span { font-size: 12px; color: var(--text-3); font-weight: 500; }
 
-.body-hero-card { padding: 18px 16px 15px; text-align: left; background: linear-gradient(140deg, rgba(48, 209, 88, .10), transparent 58%), var(--surface); }
+.body-hero-card { padding: 18px 16px 15px; text-align: left; background: linear-gradient(140deg, rgba(48, 209, 88, .10), transparent 58%), var(--surface); cursor: pointer; }
 .body-hero-date { color: var(--text-2); font-size: 13px; font-weight: 600; }
 .body-hero-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; margin: 6px 0 7px; }
 .body-hero-value { color: var(--text); font-size: 46px; font-weight: 750; line-height: 1.08; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
