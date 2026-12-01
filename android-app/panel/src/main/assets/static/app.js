@@ -6820,7 +6820,12 @@
         ${bodySparkline(series[c.key], meta.tone)}
       </button>`;
     }).join("");
-    const recordRows = records.map((r, idx) => {
+    // The page list stays scannable: newest 10 weigh-ins, with the rest folded
+    // behind one tap instead of a wall of rows.
+    const RECENT_LIMIT = 10;
+    const recordsExpanded = Boolean(detailState?.bodyRecordsExpanded);
+    const visibleRecords = recordsExpanded ? records : records.slice(0, RECENT_LIMIT);
+    const recordRows = visibleRecords.map((r, idx) => {
       const bits = [];
       if (Number.isFinite(Number(r.body_fat_rate))) bits.push(`体脂 ${fmtNum(r.body_fat_rate, 1)}%`);
       if (Number.isFinite(Number(r.muscle_mass_kg))) bits.push(`肌肉 ${fmtNum(r.muscle_mass_kg, 1)}kg`);
@@ -6861,6 +6866,9 @@
       <div class="card apple-chart-card body-silhouette-card" data-body-silhouette>${bodySilhouetteHtml(data.segments, segMode)}</div>
       <div class="section-head"><h2>最近称量</h2><span>点击查看每次详情</span></div>
       <div class="card grouped-card body-record-list">${recordRows || '<div class="card-note">本区间暂无称量记录</div>'}</div>
+      ${records.length > RECENT_LIMIT
+        ? `<button type="button" class="body-record-more" data-body-records-toggle>${recordsExpanded ? "收起" : `展开全部 ${records.length} 次称量`}</button>`
+        : ""}
       <p class="card-note">数据来自华为体脂秤，经本机数据库同步；体重的不同区间会显示不同统计范围。</p>
     </div>`;
 
@@ -6868,6 +6876,7 @@
       if (!detailState) return;
       detailState.scope = nextScope;
       detailState.endDate = null;
+      detailState.bodyRecordsExpanded = false;
       fetchAndRenderMetricDetail();
     });
     body.querySelectorAll("[data-body-step]").forEach((btn) => {
@@ -6875,6 +6884,7 @@
         if (!detailState) return;
         const step = Number(btn.dataset.bodyStep);
         detailState.endDate = shiftIsoDate(step < 0 ? data.window_start : data.window_end, step < 0 ? -1 : 1);
+        detailState.bodyRecordsExpanded = false;
         fetchAndRenderMetricDetail();
       };
     });
@@ -6906,6 +6916,14 @@
     body.querySelectorAll("[data-body-record]").forEach((btn) => {
       btn.onclick = () => openBodyRecordSheet(records[Number(btn.dataset.bodyRecord)], data, null, () => closeBodySheet());
     });
+    const recordsToggle = body.querySelector("[data-body-records-toggle]");
+    if (recordsToggle) {
+      recordsToggle.onclick = () => {
+        if (!detailState) return;
+        detailState.bodyRecordsExpanded = !detailState.bodyRecordsExpanded;
+        renderBodyDetail(body, data);
+      };
+    }
   }
 
   function bodyRangeText(startIso, endIso) {
@@ -6948,47 +6966,73 @@
       return '<div class="card-note">本次测量没有分段成分。华为体脂秤站立称重后会写入左右臂、躯干和左右腿的肌肉与脂肪量。</div>';
     }
     const field = mode === "fat" ? "fat_kg" : "muscle_kg";
-    const tone = mode === "fat" ? "warm" : "green";
     const byKey = Object.fromEntries(segments.parts.map((p) => [p.key, p]));
     const nums = segments.parts.map((p) => Number(p[field])).filter(Number.isFinite);
-    const lo = nums.length ? Math.min(...nums) : 0;
-    const hi = nums.length ? Math.max(...nums) : 1;
+    // Rank-based shading: with only five parts an absolute min/max scale always
+    // renders "pale arms, dark legs" because limbs differ by design. Ranking keeps
+    // the five segments comparable while preserving their order.
+    const sorted = [...new Set(nums)].sort((a, b) => a - b);
     const ratio = (key) => {
       const part = byKey[key];
       const value = Number(part?.[field]);
       if (!Number.isFinite(value)) return null;
-      return hi > lo ? (value - lo) / (hi - lo) : 0.5;
+      if (sorted.length <= 1) return 0.5;
+      const at = sorted.indexOf(value);
+      return at < 0 ? 0.5 : at / (sorted.length - 1);
     };
+
+    // Heat scale: low values keep the surface colour, high values go deep, so the
+    // figure reads like a scale report instead of five flat grey blocks.
+    const dark = getTheme() === "dark";
+    const hue = mode === "fat" ? 26 : 148;
+    const sat = mode === "fat" ? 78 : 58;
+    const lLow = dark ? 32 : 80;
+    const lHigh = dark ? 66 : 35;
+    const scaleFill = (r) => {
+      if (r == null) return { fill: "var(--body-track)", ink: "var(--text-3)" };
+      const l = lLow + (lHigh - lLow) * r;
+      return {
+        fill: `hsl(${hue} ${sat}% ${l.toFixed(1)}%)`,
+        ink: l > 58 ? "#141416" : "#FFFFFF",
+      };
+    };
+    const cLow = `hsl(${hue} ${sat}% ${lLow}%)`;
+    const cHigh = `hsl(${hue} ${sat}% ${lHigh}%)`;
+
+    // Standing front view: shoulders taper into a waist and flare at the hips, arms
+    // hang slightly away from the body, legs taper to the ankles.
+    const TRUNK_PATH = "M120,52 C106,52 89,56 86,66 C83,77 88,97 90,115 C92,130 96,142 96,152 C96,166 91,178 90,190 C90,199 103,204 120,204 C137,204 150,199 150,190 C149,178 144,166 144,152 C144,142 148,130 150,115 C152,97 157,77 154,66 C151,56 134,52 120,52 Z";
+    const ARM_PATH = "M90,64 C78,72 71,90 68,110 C65,131 63,158 65,182 C66,197 71,208 78,210 C85,211 88,203 87,192 C85,169 86,143 90,119 C93,101 98,83 102,71 Z";
+    const LEG_PATH = "M91,196 C87,215 86,236 88,256 C90,272 93,290 94,306 C95,318 96,330 97,339 C98,345 104,347 108,346 C112,345 114,342 114,337 C114,328 112,316 111,304 C110,288 109,270 110,252 C111,232 113,212 116,196 Z";
     const LABEL_POS = {
-      trunk: [120, 110],
-      left_arm: [74, 112],
-      right_arm: [166, 112],
-      left_leg: [105, 220],
-      right_leg: [135, 220],
+      trunk: [120, 130],
+      left_arm: [77, 148],
+      right_arm: [163, 148],
+      left_leg: [99, 270],
+      right_leg: [141, 270],
     };
-    const shape = (key, tag) => {
+    const edge = dark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.85)";
+    const partGroup = (key, path, mirror = false) => {
       const part = byKey[key];
       const value = Number(part?.[field]);
-      const r = ratio(key);
-      const opacity = r == null ? 0.09 : (0.26 + r * 0.6).toFixed(3);
-      const label = part
-        ? `${part.label} ${field === "fat_kg" ? "脂肪" : "肌肉"} ${Number.isFinite(value) ? fmtNum(value, 2) : "—"} 千克`
-        : "暂无数据";
+      const { fill, ink } = scaleFill(ratio(key));
       const [tx, ty] = LABEL_POS[key];
-      return `<g class="body-part" data-body-part="${key}" role="button" tabindex="0" aria-label="${escapeHtml(label)}">
-        ${tag(`var(--body-${tone})`, opacity)}
-        ${Number.isFinite(value) ? `<text class="body-part-value" x="${tx}" y="${ty}" text-anchor="middle">${fmtNum(value, 1)}</text>` : ""}
+      const aria = part && Number.isFinite(value)
+        ? `${part.label}${mode === "fat" ? "脂肪" : "肌肉"} ${fmtNum(value, 2)} 千克`
+        : `${byKey[key]?.label || ""}暂无数据`;
+      return `<g class="body-part" data-body-part="${key}" role="button" tabindex="0" aria-label="${escapeHtml(aria)}">
+        <path d="${path}" fill="${fill}" stroke="${edge}" stroke-width="1.1" stroke-linejoin="round"${mirror ? ' transform="translate(240 0) scale(-1 1)"' : ""}/>
+        ${Number.isFinite(value) ? `<text class="body-part-value" x="${tx}" y="${ty}" text-anchor="middle" fill="${ink}">${fmtNum(value, 1)}</text>` : ""}
       </g>`;
     };
-    const rectShape = (x, y, w, h, rx) => (fill, opacity) =>
-      `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${fill}" fill-opacity="${opacity}"/>`;
+
     const legendRows = segments.parts.map((part) => {
       const active = Number.isFinite(Number(part[field]));
       return `<button type="button" class="body-seg-row" data-body-part="${part.key}">
-        <span class="body-seg-name">${escapeHtml(part.label)}</span>
+        <span class="body-seg-name"><i class="body-seg-dot" style="background:${scaleFill(ratio(part.key)).fill}"></i>${escapeHtml(part.label)}</span>
         <span class="body-seg-muscle ${mode === "muscle" ? "is-active" : ""}">${Number.isFinite(Number(part.muscle_kg)) ? fmtNum(part.muscle_kg, 2) : "—"}<small>kg</small></span>
         <span class="body-seg-fat ${mode === "fat" ? "is-active" : ""}">${Number.isFinite(Number(part.fat_kg)) ? fmtNum(part.fat_kg, 2) : "—"}<small>kg</small></span>
-        <span class="body-seg-pct">${active && Number.isFinite(Number(part.muscle_pct)) ? `${fmtNum(part.muscle_pct, 0)}%` : "—"}</span>
+        <span class="body-seg-pct">${active && Number.isFinite(Number(part[mode === "fat" ? "fat_pct" : "muscle_pct"])) ? `${fmtNum(part[mode === "fat" ? "fat_pct" : "muscle_pct"], 0)}%` : "—"}</span>
       </button>`;
     }).join("");
     const balance = segments.balance || {};
@@ -7005,21 +7049,29 @@
       <span class="body-silhouette-date">${escapeHtml(segments.date || "")}</span>
     </div>
     <div class="body-silhouette-stage">
-      <svg class="body-silhouette-svg" viewBox="0 0 240 360" role="img" aria-label="人体分段${mode === "fat" ? "脂肪" : "肌肉"}分布图">
-        <circle cx="120" cy="34" r="20" fill="var(--body-track)" fill-opacity="0.55"/>
-        ${shape("trunk", rectShape(82, 58, 76, 122, 22))}
-        ${shape("left_arm", rectShape(52, 68, 20, 112, 10))}
-        ${shape("right_arm", rectShape(168, 68, 20, 112, 10))}
-        ${shape("left_leg", rectShape(86, 180, 31, 160, 15))}
-        ${shape("right_leg", rectShape(123, 180, 31, 160, 15))}
+      <svg class="body-silhouette-svg" viewBox="0 0 240 372" role="img" aria-label="人体分段${mode === "fat" ? "脂肪" : "肌肉"}分布图">
+        <ellipse class="body-figure-shadow" cx="120" cy="358" rx="46" ry="7"/>
+        <path class="body-figure-neutral" d="M110,44 L130,44 L131,60 L109,60 Z"/>
+        ${partGroup("left_arm", ARM_PATH)}
+        ${partGroup("right_arm", ARM_PATH, true)}
+        ${partGroup("left_leg", LEG_PATH)}
+        ${partGroup("right_leg", LEG_PATH, true)}
+        ${partGroup("trunk", TRUNK_PATH)}
+        <ellipse class="body-figure-head" cx="120" cy="27" rx="17.5" ry="20"/>
       </svg>
+    </div>
+    <div class="body-scale">
+      <span>低</span>
+      <i class="body-scale-bar" style="background:linear-gradient(90deg, ${cLow}, ${cHigh})"></i>
+      <span>高</span>
+      <em>分段${mode === "fat" ? "脂肪" : "肌肉"}分布</em>
     </div>
     <div class="body-silhouette-totals">
       <span>${mode === "fat" ? "分段脂肪合计" : "分段肌肉合计"}<strong>${fmtNum(mode === "fat" ? segments.total_fat_kg : segments.total_muscle_kg, 2)}<small>kg</small></strong></span>
       ${balanceText ? `<span class="body-silhouette-balance">${escapeHtml(balanceText)}</span>` : ""}
     </div>
     <div class="body-seg-table">
-      <div class="body-seg-row is-head"><span class="body-seg-name">部位</span><span class="body-seg-muscle">肌肉</span><span class="body-seg-fat">脂肪</span><span class="body-seg-pct">肌肉率</span></div>
+      <div class="body-seg-row is-head"><span class="body-seg-name">部位</span><span class="body-seg-muscle">肌肉</span><span class="body-seg-fat">脂肪</span><span class="body-seg-pct">${mode === "fat" ? "脂肪率" : "肌肉率"}</span></div>
       ${legendRows}
     </div>`;
   }
