@@ -28,12 +28,13 @@ SPH_METRICS: dict[int, tuple[str, str, int]] = {
 # Body-composition points in sample_point_health (merged=0), verified against a real
 # hihealth_003.db snapshot on 2026-12-01. A single weigh-in writes ~45 point rows that
 # share the same start_time; extract_body_measurements() groups them into one record.
-# type_id -> (column_name, round_digits). 2031 is body-fat *rate* (%) in this dataset
-# (e.g. 15.61 next to a 77.65 kg weight); 2032 is impedance in ohm.
+# type_id -> (column_name, round_digits). Cross-checking a full weigh-in shows
+# 2001 is body-fat rate (%) (19.4 alongside 77.65 kg) and 2031 is fat mass (kg).
 BODY_CORE_TYPES: dict[int, tuple[str, int]] = {
     2004: ("weight_kg", 2),
     2022: ("bmi", 2),
-    2031: ("body_fat_rate", 2),
+    2001: ("body_fat_rate", 2),
+    2031: ("body_fat_mass_kg", 2),
     2023: ("muscle_mass_kg", 3),
     2053: ("skeletal_muscle_mass_kg", 3),
     2025: ("moisture_kg", 3),
@@ -58,7 +59,7 @@ BODY_SEGMENT_TYPES: dict[int, str] = {
 # All body-related type_ids we scan for, so a group is only emitted when a real
 # weight reading (2004) anchors it.
 BODY_ALL_TYPES: set[int] = set(BODY_CORE_TYPES) | set(BODY_SEGMENT_TYPES) | {
-    2001, 2002, 2051, 2054, 2055, 2059, 2060, 2061, 2062, 2063, 2064,
+    2002, 2051, 2054, 2055, 2059, 2060, 2061, 2062, 2063, 2064,
     2065, 2066, 2067, 2068, 2069, 2070, 2072, 2075, 2090,
 }
 
