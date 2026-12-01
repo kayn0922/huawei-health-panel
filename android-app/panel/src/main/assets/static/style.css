@@ -6073,7 +6073,7 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 .body-score-copy span { color: var(--body-green); font-size: 13px; font-weight: 700; }
 .body-score-copy small { color: var(--text-3); font-size: 11px; line-height: 1.45; }
 
-.body-metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.body-metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .body-metric-card { position: relative; overflow: hidden; min-height: 94px; padding: 11px 8px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--body-primary); text-align: left; display: flex; flex-direction: column; gap: 4px; box-shadow: var(--shadow-card); cursor: pointer; transition: transform .12s ease; }
 .body-metric-card:active { transform: scale(.975); }
 .body-metric-label { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -6259,8 +6259,8 @@ dialog.body-detail-sheet.is-closing .body-sheet-surface { animation: bodySheetOu
 .body-kv-delta { min-width: 54px; text-align: right; }
 .body-kv-delta .body-delta { font-size: 10px; padding: 2px 5px; }
 
-@media (max-width: 380px) {
-  .body-metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 340px) {
+  .body-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .body-segment-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .body-hero-value { font-size: 40px; }
 }
