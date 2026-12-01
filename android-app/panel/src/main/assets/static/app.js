@@ -6378,28 +6378,34 @@
   // -----------------------------------------------------------------------
 
   const BODY_METRIC_STYLES = {
-    weight_kg: { label: "体重", unit: "kg", digits: 1, tone: "primary" },
-    body_fat_rate: { label: "体脂率", unit: "%", digits: 1, tone: "warm" },
-    body_fat_mass_kg: { label: "脂肪量", unit: "kg", digits: 2, tone: "warm" },
-    muscle_mass_kg: { label: "肌肉量", unit: "kg", digits: 1, tone: "green" },
-    skeletal_muscle_mass_kg: { label: "骨骼肌量", unit: "kg", digits: 1, tone: "teal" },
+    // Ordered like the official app's card block: 评估类 -> 成分类 -> 原始值.
     bmi: { label: "BMI", unit: "", digits: 1, tone: "green" },
+    body_fat_rate: { label: "体脂率", unit: "%", digits: 1, tone: "warm" },
+    skeletal_muscle_mass_kg: { label: "骨骼肌量", unit: "kg", digits: 2, tone: "teal" },
+    visceral_fat_level: { label: "内脏脂肪等级", unit: "级", digits: 1, tone: "orange" },
+    asmi: { label: "四肢骨骼肌指数", unit: "kg/m²", digits: 1, tone: "green" },
+    waist_hip_ratio: { label: "推测腰臀比", unit: "", digits: 3, tone: "warm" },
+    basal_metabolism_kcal: { label: "基础代谢率", unit: "kcal", digits: 0, tone: "orange" },
     moisture_rate: { label: "水分率", unit: "%", digits: 1, tone: "blue" },
-    moisture_kg: { label: "水分量", unit: "kg", digits: 1, tone: "blue" },
-    basal_metabolism_kcal: { label: "基础代谢", unit: "kcal", digits: 0, tone: "orange" },
-    visceral_fat_level: { label: "内脏脂肪", unit: "", digits: 0, tone: "orange" },
     bone_salt_kg: { label: "骨盐量", unit: "kg", digits: 2, tone: "indigo" },
     protein_rate: { label: "蛋白质率", unit: "%", digits: 1, tone: "purple" },
-    body_score: { label: "身体得分", unit: "分", digits: 0, tone: "green" },
+    protein_mass_kg: { label: "蛋白质量", unit: "kg", digits: 2, tone: "purple" },
+    fat_free_mass_kg: { label: "去脂体重", unit: "kg", digits: 2, tone: "teal" },
     body_age: { label: "身体年龄", unit: "岁", digits: 0, tone: "orange" },
+    heart_rate_bpm: { label: "心率", unit: "次/分", digits: 0, tone: "warm" },
+    muscle_mass_kg: { label: "肌肉量", unit: "kg", digits: 2, tone: "green" },
+    body_fat_mass_kg: { label: "脂肪量", unit: "kg", digits: 2, tone: "warm" },
+    moisture_kg: { label: "水分量", unit: "kg", digits: 2, tone: "blue" },
+    weight_kg: { label: "体重", unit: "kg", digits: 1, tone: "primary" },
     height_cm: { label: "身高", unit: "cm", digits: 1, tone: "teal" },
     impedance_ohm: { label: "阻抗", unit: "Ω", digits: 1, tone: "indigo" },
+    body_score: { label: "身体得分", unit: "分", digits: 0, tone: "green" },
   };
   const BODY_METRIC_ORDER = Object.keys(BODY_METRIC_STYLES);
   const BODY_DETAIL_GROUPS = [
     { title: "身体测量", keys: ["weight_kg", "height_cm", "bmi", "body_fat_rate", "body_fat_mass_kg", "muscle_mass_kg", "skeletal_muscle_mass_kg"] },
-    { title: "成分与代谢", keys: ["moisture_rate", "moisture_kg", "protein_rate", "bone_salt_kg", "basal_metabolism_kcal"] },
-    { title: "身体评估", keys: ["visceral_fat_level", "body_score", "body_age", "impedance_ohm"] },
+    { title: "成分与代谢", keys: ["fat_free_mass_kg", "moisture_rate", "moisture_kg", "protein_rate", "protein_mass_kg", "bone_salt_kg", "basal_metabolism_kcal"] },
+    { title: "身体评估", keys: ["asmi", "waist_hip_ratio", "visceral_fat_level", "body_score", "body_age", "heart_rate_bpm", "impedance_ohm"] },
   ];
   // 日/周/月/6个月/年 on the body page map to a real window length, matching the
   // 5-way scope segment used by every other metric screen.
@@ -6477,37 +6483,6 @@
         <div class="body-score-value">${Math.round(pct)}<small>分</small></div>
       </div>
       <div class="body-score-copy"><strong>${escapeHtml(caption)}</strong><span>${status}</span><small>基于体脂秤记录的身体状态评估</small></div>
-    </div>`;
-  }
-
-  function bodyCompositionHtml(record, cardMap) {
-    const weight = Number(record?.weight_kg ?? cardMap.weight_kg?.value);
-    const fatKg = Number(record?.body_fat_mass_kg ?? cardMap.body_fat_mass_kg?.value);
-    const fatRate = Number(record?.body_fat_rate ?? cardMap.body_fat_rate?.value);
-    let pct = null;
-    if (Number.isFinite(fatKg) && Number.isFinite(weight) && weight > 0) pct = fatKg / weight * 100;
-    else if (Number.isFinite(fatRate)) pct = fatRate;
-    const radius = 42, circumference = 2 * Math.PI * radius;
-    const dash = pct == null ? 0 : Math.max(0, Math.min(100, pct)) / 100 * circumference;
-    const legend = [
-      ["体脂率", record?.body_fat_rate ?? cardMap.body_fat_rate?.value, "%", "warm"],
-      ["肌肉量", record?.muscle_mass_kg ?? cardMap.muscle_mass_kg?.value, "kg", "green"],
-      ["水分率", record?.moisture_rate ?? cardMap.moisture_rate?.value, "%", "blue"],
-      ["蛋白质率", record?.protein_rate ?? cardMap.protein_rate?.value, "%", "purple"],
-      ["骨盐量", record?.bone_salt_kg ?? cardMap.bone_salt_kg?.value, "kg", "indigo"],
-    ].map(([label, value, unit, tone]) => `<div class="body-comp-legend-row">
-      <span><i class="body-dot body-tone-${tone}"></i>${escapeHtml(label)}</span>
-      <strong>${Number.isFinite(Number(value)) ? fmtNum(value, unit === "kg" ? 2 : 1) : "—"}<small>${unit}</small></strong>
-    </div>`).join("");
-    return `<div class="apple-chart-card body-composition-card">
-      <div class="body-composition-ring">
-        <svg viewBox="0 0 100 100" aria-hidden="true">
-          <circle cx="50" cy="50" r="${radius}" fill="none" stroke="var(--body-green)" stroke-width="13"/>
-          ${pct == null ? "" : `<circle cx="50" cy="50" r="${radius}" fill="none" stroke="var(--body-warm)" stroke-width="13" stroke-dasharray="${dash.toFixed(1)} ${circumference.toFixed(1)}" transform="rotate(-90 50 50)"/>`}
-        </svg>
-        <div class="body-composition-center"><strong>${pct == null ? "—" : fmtNum(pct, 1) + "%"}</strong><span>体脂占比</span></div>
-      </div>
-      <div class="body-composition-legend">${legend}</div>
     </div>`;
   }
 
@@ -6862,7 +6837,9 @@
       ${bodyScoreRingHtml(cardMap.body_score?.value ?? latest.body_score)}
       <div class="section-head"><h2>身体成分</h2><span>点击查看趋势</span></div>
       <div class="body-metric-grid">${cardGrid || '<div class="card-note">暂无指标</div>'}</div>
-      <div class="section-head"><h2>人体成分</h2><span>点击部位看趋势</span></div>
+      ${data.composition ? `<div class="section-head"><h2>人体成分</h2><span>占体重比例</span></div>
+      <div class="card apple-chart-card body-comp-card">${bodyCompositionHtml(data.composition)}</div>` : ""}
+      <div class="section-head"><h2>${segMode === "fat" ? "脂肪分布" : "骨骼肌分布"}</h2><span>点击部位看趋势</span></div>
       <div class="card apple-chart-card body-silhouette-card" data-body-silhouette>${bodySilhouetteHtml(data.segments, segMode)}</div>
       <div class="section-head"><h2>最近称量</h2><span>点击查看每次详情</span></div>
       <div class="card grouped-card body-record-list">${recordRows || '<div class="card-note">本区间暂无称量记录</div>'}</div>
@@ -6958,6 +6935,39 @@
     </div>`;
   }
 
+  // 人体成分 donut — the four masses the scale reports, in the same order the
+  // official app lists them (水分 → 蛋白质 → 脂肪量 → 骨盐量). They add up to the
+  // measured weight, so the ring doubles as a sanity check on the import.
+  function bodyCompositionHtml(composition) {
+    const parts = composition?.parts || [];
+    if (!parts.length) return "";
+    const COLORS = { water: "#4C9EFF", protein: "#9B7BFF", fat: "#FF9F45", bone: "#7C8AA0" };
+    const C = 2 * Math.PI * 44;
+    let acc = 0;
+    const arcs = parts.map((p) => {
+      const len = (Number(p.pct) || 0) / 100 * C;
+      const seg = `<circle cx="60" cy="60" r="44" fill="none" stroke="${COLORS[p.key] || "#888"}" stroke-width="13" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 60 60)"/>`;
+      acc += len;
+      return seg;
+    }).join("");
+    const rows = parts.map((p) => `<div class="body-comp-row">
+        <i class="body-comp-dot" style="background:${COLORS[p.key] || "#888"}"></i>
+        <span class="body-comp-name">${escapeHtml(p.label)}</span>
+        <strong class="body-comp-value">${fmtNum(p.kg, 2)}<small>kg</small></strong>
+        <span class="body-comp-pct">${fmtNum(p.pct, 1)}%</span>
+      </div>`).join("");
+    return `<div class="body-comp">
+      <div class="body-comp-donut">
+        <svg viewBox="0 0 120 120" role="img" aria-label="人体成分占比">
+          <circle cx="60" cy="60" r="44" fill="none" stroke="var(--body-track)" stroke-width="13"/>
+          ${arcs}
+        </svg>
+        <span class="body-comp-center"><small>体重</small><strong>${fmtNum(composition.weight_kg, 2)}</strong><small>kg</small></span>
+      </div>
+      <div class="body-comp-legend">${rows}</div>
+    </div>`;
+  }
+
   // Body silhouette built from the segmental muscle/fat values the scale already
   // solved. Huawei writes five segments, so the figure is a simple front-facing
   // body split into 左右臂 / 躯干 / 左右腿 — no impedance inversion involved.
@@ -7036,9 +7046,14 @@
       </button>`;
     }).join("");
     const balance = segments.balance || {};
+    // 肌肉/脂肪 两种模式各用各的左右差，否则脂肪视图会显示肌肉差值。
+    const isFat = mode === "fat";
+    const legGap = isFat ? balance.leg_fat_diff_kg : balance.leg_diff_kg;
+    const armGap = isFat ? balance.arm_fat_diff_kg : balance.arm_diff_kg;
+    const layerName = isFat ? "脂肪" : "肌肉";
     const balanceText = [
-      Number.isFinite(Number(balance.leg_diff_kg)) ? `双腿肌肉差 ${fmtNum(balance.leg_diff_kg, 2)} kg` : "",
-      Number.isFinite(Number(balance.arm_diff_kg)) ? `双臂肌肉差 ${fmtNum(balance.arm_diff_kg, 2)} kg` : "",
+      Number.isFinite(Number(legGap)) ? `双腿${layerName}差 ${fmtNum(legGap, 2)} kg` : "",
+      Number.isFinite(Number(armGap)) ? `双臂${layerName}差 ${fmtNum(armGap, 2)} kg` : "",
     ].filter(Boolean).join(" · ");
 
     return `<div class="body-silhouette-head">

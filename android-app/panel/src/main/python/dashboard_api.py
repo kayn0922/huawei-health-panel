@@ -2706,13 +2706,69 @@ BODY_METRIC_FIELDS: tuple[tuple[str, str, str, int], ...] = (
     ("body_age", "身体年龄", "岁", 0),
     ("height_cm", "身高", "cm", 1),
     ("impedance_ohm", "阻抗", "Ω", 1),
+    # Derived / vendor-computed cards the official app also shows (v1.6.0).
+    # fat_free_mass_kg and protein_mass_kg are filled in by _enrich_body_row(),
+    # the other three come straight from type_ids 2072 / 2070 / 2051.
+    ("fat_free_mass_kg", "去脂体重", "kg", 2),
+    ("asmi", "四肢骨骼肌指数", "kg/m²", 1),
+    ("waist_hip_ratio", "推测腰臀比", "", 3),
+    ("heart_rate_bpm", "心率", "次/分", 0),
 )
+
+# Card grid shown on the body page, in the same order as the official app's
+# 3-column card block. Everything else stays available in the per-weigh-in sheet.
+BODY_CARD_FIELDS: tuple[str, ...] = (
+    "bmi", "body_fat_rate", "skeletal_muscle_mass_kg",
+    "visceral_fat_level", "asmi", "waist_hip_ratio",
+    "basal_metabolism_kcal", "moisture_rate", "bone_salt_kg",
+    "protein_rate", "fat_free_mass_kg", "body_age",
+    "heart_rate_bpm", "muscle_mass_kg", "body_fat_mass_kg",
+    "moisture_kg", "height_cm", "impedance_ohm",
+)
+
+
+def _enrich_body_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Fill the values the scale implies but does not always store.
+
+    The official app always shows 脂肪量 / 去脂体重 / 蛋白质. A real weigh-in only
+    writes 体重 / 体脂率 / 水分 / 骨盐量, so derive the rest instead of leaving the
+    cards blank:
+
+        脂肪量   = 体重 × 体脂率
+        蛋白质量 = 体重 − 水分 − 脂肪 − 骨盐量      (the four parts sum to weight)
+        去脂体重 = 体重 − 脂肪量
+
+    Verified against the official 2026-12-01 readout: 77.65 kg / 19.4 % /
+    45.98 kg water / 3.25 kg bone salt → 蛋白质 13.37 kg = 17.2 % (26.73 斤).
+    """
+    weight = row.get("weight_kg")
+    fat = row.get("body_fat_mass_kg")
+    rate = row.get("body_fat_rate")
+    if fat is None and weight and rate:
+        fat = float(weight) * float(rate) / 100.0
+        row["body_fat_mass_kg"] = round(fat, 3)
+    if fat is not None and weight is not None:
+        row["fat_free_mass_kg"] = round(float(weight) - float(fat), 3)
+
+    water = row.get("moisture_kg")
+    bone = row.get("bone_salt_kg")
+    protein_rate = row.get("protein_rate")
+    if weight and water and fat is not None and bone:
+        protein_kg = float(weight) - float(water) - float(fat) - float(bone)
+        if protein_kg > 0:
+            row["protein_mass_kg"] = round(protein_kg, 3)
+            if not protein_rate:
+                row["protein_rate"] = round(protein_kg / float(weight) * 100.0, 2)
+    elif weight and protein_rate:
+        row["protein_mass_kg"] = round(float(weight) * float(protein_rate) / 100.0, 3)
+    return row
 
 # Numeric columns carried on every weigh-in record. Cards/trends use the subset
 # above; record details expose everything the scale actually wrote.
 BODY_RECORD_FIELDS: tuple[tuple[str, int], ...] = (
     *( (col, digits) for col, _label, _unit, digits in BODY_METRIC_FIELDS ),
     ("body_fat_mass_kg", 2),
+    ("protein_mass_kg", 2),
 )
 
 # Segmental body composition the scale already solved from its own impedance model.
@@ -2806,6 +2862,10 @@ def _build_body_segments(row: dict[str, Any]) -> dict[str, Any] | None:
         "balance": {
             "arm_diff_kg": _gap("left_arm", "right_arm", "muscle_kg"),
             "leg_diff_kg": _gap("left_leg", "right_leg", "muscle_kg"),
+            # Same left/right gaps for the fat layer, so the 脂肪 view never shows
+            # a muscle difference next to a fat figure.
+            "arm_fat_diff_kg": _gap("left_arm", "right_arm", "fat_kg"),
+            "leg_fat_diff_kg": _gap("left_leg", "right_leg", "fat_kg"),
         },
     }
 
@@ -2844,6 +2904,7 @@ def get_body_measurements(
         rows = [dict(r) for r in con.execute(
             "SELECT * FROM body_measurements ORDER BY start_ms ASC;"
         ).fetchall()]
+        rows = [_enrich_body_row(r) for r in rows]
 
         first_day = dt.date.fromisoformat(bounds["min_d"])
         last_day = dt.date.fromisoformat(bounds["max_d"])
@@ -2882,8 +2943,10 @@ def get_body_measurements(
                 series[col] = pts
 
         cards = []
-        for col, label, unit, _ndigits in BODY_METRIC_FIELDS:
-            if col in latest:
+        field_meta = {col: (label, unit) for col, label, unit, _d in BODY_METRIC_FIELDS}
+        for col in BODY_CARD_FIELDS:
+            if col in latest and col in field_meta:
+                label, unit = field_meta[col]
                 cards.append({
                     "key": col, "label": label, "unit": unit,
                     "value": latest[col], "date": latest_date.get(col),
@@ -2929,6 +2992,34 @@ def get_body_measurements(
                 "range_label": f"{window_start.isoformat()} 至 {window_end.isoformat()} · 共 {len(window_rows)} 次称量",
             }
 
+        # 人体成分 donut: the four masses the scale reports add up to the weight
+        # (water + protein + fat + bone salt == 77.65 kg on a real 2026-12-01 row).
+        composition = None
+        _w = latest.get("weight_kg")
+        _water = latest.get("moisture_kg")
+        _fat = latest.get("body_fat_mass_kg")
+        _bone = latest.get("bone_salt_kg")
+        _protein = (round(_w * latest["protein_rate"] / 100.0, 2)
+                    if _w and latest.get("protein_rate") else None)
+        if _w and _water and _fat:
+            parts = [
+                {"key": "water", "label": "水分", "kg": round(_water, 2)},
+                {"key": "protein", "label": "蛋白质", "kg": _protein},
+                {"key": "fat", "label": "脂肪量", "kg": round(_fat, 2)},
+                {"key": "bone", "label": "骨盐量", "kg": round(_bone, 2) if _bone else None},
+            ]
+            have = [p for p in parts if p["kg"] is not None]
+            total = sum(float(p["kg"]) for p in have) or 0.0
+            if total:
+                for p in have:
+                    p["pct"] = round(float(p["kg"]) / total * 100.0, 1)
+                composition = {
+                    "total_kg": round(total, 2),
+                    "weight_kg": round(float(_w), 2),
+                    "date": latest_date.get("weight_kg"),
+                    "parts": have,
+                }
+
         return {
             "empty": False,
             "total": len(window_rows),
@@ -2947,6 +3038,7 @@ def get_body_measurements(
             "segments": segments,
             "segment_series": segment_series,
             "records": records,
+            "composition": composition,
         }
     finally:
         con.close()

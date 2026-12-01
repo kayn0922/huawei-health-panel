@@ -3693,7 +3693,7 @@
   function defaultMetricScope(metric) {
     return metric === "activity" || metric === "sleep" || metric === "active_energy" || metric === "distance"
       ? "D"
-      : metric === "vo2max" || metric === "running_index"
+      : metric === "vo2max" || metric === "running_index" || metric === "body"
         ? "6M"
         : metric === "training_index"
           ? "M"
@@ -3846,7 +3846,11 @@
         data.metric = state.metric;
         data.title = METRIC_META[state.metric].title;
       } else if (state.metric === "body") {
-        data = await apiJson(`/api/v1/dashboard/body?days=${encodeURIComponent(state.scope === "D" ? 30 : 365)}`);
+        const bodyQuery = new URLSearchParams({
+          days: String(BODY_SCOPE_DAYS[state.scope] || BODY_SCOPE_DAYS[BODY_DEFAULT_SCOPE]),
+        });
+        if (state.endDate) bodyQuery.set("end", state.endDate);
+        data = await apiJson(`/api/v1/dashboard/body?${bodyQuery.toString()}`);
         data.metric = "body";
         data.title = METRIC_META.body.title;
       } else {
@@ -6374,35 +6378,39 @@
   // -----------------------------------------------------------------------
 
   const BODY_METRIC_STYLES = {
-    weight_kg: { label: "体重", unit: "kg", digits: 1, tone: "primary" },
-    body_fat_rate: { label: "体脂率", unit: "%", digits: 1, tone: "warm" },
-    body_fat_mass_kg: { label: "脂肪量", unit: "kg", digits: 2, tone: "warm" },
-    muscle_mass_kg: { label: "肌肉量", unit: "kg", digits: 1, tone: "green" },
-    skeletal_muscle_mass_kg: { label: "骨骼肌量", unit: "kg", digits: 1, tone: "teal" },
+    // Ordered like the official app's card block: 评估类 -> 成分类 -> 原始值.
     bmi: { label: "BMI", unit: "", digits: 1, tone: "green" },
+    body_fat_rate: { label: "体脂率", unit: "%", digits: 1, tone: "warm" },
+    skeletal_muscle_mass_kg: { label: "骨骼肌量", unit: "kg", digits: 2, tone: "teal" },
+    visceral_fat_level: { label: "内脏脂肪等级", unit: "级", digits: 1, tone: "orange" },
+    asmi: { label: "四肢骨骼肌指数", unit: "kg/m²", digits: 1, tone: "green" },
+    waist_hip_ratio: { label: "推测腰臀比", unit: "", digits: 3, tone: "warm" },
+    basal_metabolism_kcal: { label: "基础代谢率", unit: "kcal", digits: 0, tone: "orange" },
     moisture_rate: { label: "水分率", unit: "%", digits: 1, tone: "blue" },
-    moisture_kg: { label: "水分量", unit: "kg", digits: 1, tone: "blue" },
-    basal_metabolism_kcal: { label: "基础代谢", unit: "kcal", digits: 0, tone: "orange" },
-    visceral_fat_level: { label: "内脏脂肪", unit: "", digits: 0, tone: "orange" },
     bone_salt_kg: { label: "骨盐量", unit: "kg", digits: 2, tone: "indigo" },
     protein_rate: { label: "蛋白质率", unit: "%", digits: 1, tone: "purple" },
-    body_score: { label: "身体得分", unit: "分", digits: 0, tone: "green" },
+    protein_mass_kg: { label: "蛋白质量", unit: "kg", digits: 2, tone: "purple" },
+    fat_free_mass_kg: { label: "去脂体重", unit: "kg", digits: 2, tone: "teal" },
     body_age: { label: "身体年龄", unit: "岁", digits: 0, tone: "orange" },
+    heart_rate_bpm: { label: "心率", unit: "次/分", digits: 0, tone: "warm" },
+    muscle_mass_kg: { label: "肌肉量", unit: "kg", digits: 2, tone: "green" },
+    body_fat_mass_kg: { label: "脂肪量", unit: "kg", digits: 2, tone: "warm" },
+    moisture_kg: { label: "水分量", unit: "kg", digits: 2, tone: "blue" },
+    weight_kg: { label: "体重", unit: "kg", digits: 1, tone: "primary" },
     height_cm: { label: "身高", unit: "cm", digits: 1, tone: "teal" },
     impedance_ohm: { label: "阻抗", unit: "Ω", digits: 1, tone: "indigo" },
+    body_score: { label: "身体得分", unit: "分", digits: 0, tone: "green" },
   };
   const BODY_METRIC_ORDER = Object.keys(BODY_METRIC_STYLES);
   const BODY_DETAIL_GROUPS = [
     { title: "身体测量", keys: ["weight_kg", "height_cm", "bmi", "body_fat_rate", "body_fat_mass_kg", "muscle_mass_kg", "skeletal_muscle_mass_kg"] },
-    { title: "成分与代谢", keys: ["moisture_rate", "moisture_kg", "protein_rate", "bone_salt_kg", "basal_metabolism_kcal"] },
-    { title: "身体评估", keys: ["visceral_fat_level", "body_score", "body_age", "impedance_ohm"] },
+    { title: "成分与代谢", keys: ["fat_free_mass_kg", "moisture_rate", "moisture_kg", "protein_rate", "protein_mass_kg", "bone_salt_kg", "basal_metabolism_kcal"] },
+    { title: "身体评估", keys: ["asmi", "waist_hip_ratio", "visceral_fat_level", "body_score", "body_age", "heart_rate_bpm", "impedance_ohm"] },
   ];
-  const BODY_TREND_RANGES = [
-    { days: 30, label: "30天" },
-    { days: 90, label: "90天" },
-    { days: 365, label: "一年" },
-    { days: 3650, label: "全部" },
-  ];
+  // 日/周/月/6个月/年 on the body page map to a real window length, matching the
+  // 5-way scope segment used by every other metric screen.
+  const BODY_SCOPE_DAYS = { D: 1, W: 7, M: 30, "6M": 180, Y: 365 };
+  const BODY_DEFAULT_SCOPE = "6M";
 
   let bodySheet = null;
   let bodyTrendCache = new Map();
@@ -6475,37 +6483,6 @@
         <div class="body-score-value">${Math.round(pct)}<small>分</small></div>
       </div>
       <div class="body-score-copy"><strong>${escapeHtml(caption)}</strong><span>${status}</span><small>基于体脂秤记录的身体状态评估</small></div>
-    </div>`;
-  }
-
-  function bodyCompositionHtml(record, cardMap) {
-    const weight = Number(record?.weight_kg ?? cardMap.weight_kg?.value);
-    const fatKg = Number(record?.body_fat_mass_kg ?? cardMap.body_fat_mass_kg?.value);
-    const fatRate = Number(record?.body_fat_rate ?? cardMap.body_fat_rate?.value);
-    let pct = null;
-    if (Number.isFinite(fatKg) && Number.isFinite(weight) && weight > 0) pct = fatKg / weight * 100;
-    else if (Number.isFinite(fatRate)) pct = fatRate;
-    const radius = 42, circumference = 2 * Math.PI * radius;
-    const dash = pct == null ? 0 : Math.max(0, Math.min(100, pct)) / 100 * circumference;
-    const legend = [
-      ["体脂率", record?.body_fat_rate ?? cardMap.body_fat_rate?.value, "%", "warm"],
-      ["肌肉量", record?.muscle_mass_kg ?? cardMap.muscle_mass_kg?.value, "kg", "green"],
-      ["水分率", record?.moisture_rate ?? cardMap.moisture_rate?.value, "%", "blue"],
-      ["蛋白质率", record?.protein_rate ?? cardMap.protein_rate?.value, "%", "purple"],
-      ["骨盐量", record?.bone_salt_kg ?? cardMap.bone_salt_kg?.value, "kg", "indigo"],
-    ].map(([label, value, unit, tone]) => `<div class="body-comp-legend-row">
-      <span><i class="body-dot body-tone-${tone}"></i>${escapeHtml(label)}</span>
-      <strong>${Number.isFinite(Number(value)) ? fmtNum(value, unit === "kg" ? 2 : 1) : "—"}<small>${unit}</small></strong>
-    </div>`).join("");
-    return `<div class="apple-chart-card body-composition-card">
-      <div class="body-composition-ring">
-        <svg viewBox="0 0 100 100" aria-hidden="true">
-          <circle cx="50" cy="50" r="${radius}" fill="none" stroke="var(--body-green)" stroke-width="13"/>
-          ${pct == null ? "" : `<circle cx="50" cy="50" r="${radius}" fill="none" stroke="var(--body-warm)" stroke-width="13" stroke-dasharray="${dash.toFixed(1)} ${circumference.toFixed(1)}" transform="rotate(-90 50 50)"/>`}
-        </svg>
-        <div class="body-composition-center"><strong>${pct == null ? "—" : fmtNum(pct, 1) + "%"}</strong><span>体脂占比</span></div>
-      </div>
-      <div class="body-composition-legend">${legend}</div>
     </div>`;
   }
 
@@ -6622,39 +6599,89 @@
     setTimeout(finish, 170);
   }
 
+  // Every body sheet shares one window contract: a 日/周/月/6个月/年 scope plus the
+  // same period stepper the page uses, so a metric detail never falls back to a
+  // different (30天/90天/全部) set of ranges.
+  async function loadBodyWindow(scope, endDate) {
+    const cacheKey = `window|${scope}|${endDate || ""}`;
+    const cached = bodyTrendCache.get(cacheKey);
+    if (cached) return cached;
+    const qs = new URLSearchParams({
+      days: String(BODY_SCOPE_DAYS[scope] || BODY_SCOPE_DAYS[BODY_DEFAULT_SCOPE]),
+    });
+    if (endDate) qs.set("end", endDate);
+    const payload = await apiJson(`/api/v1/dashboard/body?${qs.toString()}`);
+    bodyTrendCache.set(cacheKey, payload);
+    return payload;
+  }
+
+  function bodySheetWindowHtml(payload, scope) {
+    return `<div class="body-sheet-window">
+      ${ResearchUI.segmentMarkup(SCOPE_LABELS, scope, "时间范围")}
+      ${bodyPeriodStepperHtml(payload)}
+    </div>`;
+  }
+
+  function bindBodySheetWindow(dialog, payload, onScope, onStep) {
+    ResearchUI.bindSegment(dialog.querySelector(".research-segment"), (next) => onScope(next));
+    dialog.querySelectorAll("[data-body-step]").forEach((btn) => {
+      btn.onclick = () => {
+        const step = Number(btn.dataset.bodyStep);
+        onStep(step < 0 ? payload.window_start : payload.window_end, step < 0 ? -1 : 1);
+      };
+    });
+  }
+
+  function bindBodySheetPoints(dialog, payload, points, key, render) {
+    const records = payload.records || [];
+    dialog.querySelectorAll("[data-body-point]").forEach((dot) => {
+      dot.onclick = () => {
+        const pt = points[Number(dot.dataset.bodyPoint)];
+        if (!pt) return;
+        const rec = records.find((r) => r.date === pt.date && Number(r[key]) === Number(pt.value))
+          || records.find((r) => r.date === pt.date);
+        if (rec) openBodyRecordSheet(rec, payload, dialog, () => render(payload));
+      };
+    });
+    dialog.querySelectorAll("[data-body-record]").forEach((btn) => {
+      btn.onclick = () => {
+        const rec = records.find((r) => String(r.start_ms ?? r.date) === btn.dataset.bodyRecord);
+        if (rec) openBodyRecordSheet(rec, payload, dialog, () => render(payload));
+      };
+    });
+  }
+
   async function openBodyTrendSheet(metricKey, data, originEl) {
     if (!BODY_METRIC_STYLES[metricKey]) return;
     const meta = bodyMetricMeta(metricKey, (data.cards || []).find((c) => c.key === metricKey));
-    let days = 3650;
+    let scope = detailState && BODY_SCOPE_DAYS[detailState.scope] ? detailState.scope : BODY_DEFAULT_SCOPE;
+    const loading = '<div class="card"><div class="card-note">正在加载趋势数据…</div></div>';
     const dialog = openBodySheet({
       title: `${meta.label}趋势`,
       subtitle: "正在加载…",
-      html: '<div class="card"><div class="card-note">正在加载趋势数据…</div></div>',
+      html: loading,
       onBack: () => closeBodySheet(),
     });
 
-    const load = async (nextDays) => {
-      days = nextDays;
-      const cacheKey = `${metricKey}|${days}`;
-      let payload = bodyTrendCache.get(cacheKey);
-      bodySheetUpdate(dialog, `${meta.label}趋势`, "正在加载…", '<div class="card"><div class="card-note">正在加载趋势数据…</div></div>', () => closeBodySheet());
-      if (!payload) {
-        try {
-          payload = await apiJson(`/api/v1/dashboard/body?days=${days}`);
-          bodyTrendCache.set(cacheKey, payload);
-        } catch (error) {
-          if (dialog.isConnected && bodySheet === dialog) {
-            bodySheetUpdate(dialog, `${meta.label}趋势`, "加载失败", `<div class="card"><div class="card-note">加载趋势失败：${escapeHtml(error.message)}</div></div>`, () => closeBodySheet());
-          }
-          return;
+    const load = async (nextScope, endDate) => {
+      scope = nextScope in BODY_SCOPE_DAYS ? nextScope : BODY_DEFAULT_SCOPE;
+      bodySheetUpdate(dialog, `${meta.label}趋势`, "正在加载…", loading, () => closeBodySheet());
+      let payload;
+      try {
+        payload = await loadBodyWindow(scope, endDate || null);
+      } catch (error) {
+        if (dialog.isConnected && bodySheet === dialog) {
+          bodySheetUpdate(dialog, `${meta.label}趋势`, "加载失败", `<div class="card"><div class="card-note">加载趋势失败：${escapeHtml(error.message)}</div></div>`, () => closeBodySheet());
         }
+        return;
       }
       if (!dialog.isConnected || bodySheet !== dialog) return;
       renderTrend(payload);
     };
 
     const renderTrend = (payload) => {
-      const rangeLabel = BODY_TREND_RANGES.find((r) => r.days === days)?.label || `${days}天`;
+      const rangeLabel = SCOPE_LABELS.find((s) => s.id === scope)?.label || "区间";
+      const windowLabel = bodyRangeText(payload.window_start, payload.window_end);
       const points = (payload.series?.[metricKey] || []).filter((p) => Number.isFinite(Number(p.value)));
       const vals = points.map((p) => Number(p.value));
       const first = points[0], last = points[points.length - 1];
@@ -6674,42 +6701,27 @@
         ["最高", max == null ? "—" : fmtNum(max, meta.digits)],
         ["平均", avg == null ? "—" : fmtNum(avg, meta.digits)],
       ].map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("");
-      const rangeButtons = BODY_TREND_RANGES.map((r) => `<button type="button" class="body-range-btn ${r.days === days ? "active" : ""}" data-body-days="${r.days}" aria-pressed="${r.days === days}">${r.label}</button>`).join("");
       const html = `
-        <div class="body-range-row" role="group" aria-label="趋势范围">${rangeButtons}</div>
+        ${bodySheetWindowHtml(payload, scope)}
         <div class="body-trend-summary">
           <div><span>当前</span><strong class="body-tone-${meta.tone}">${last ? fmtNum(last.value, meta.digits) : "—"}<small>${escapeHtml(meta.unit)}</small></strong></div>
-          <div class="body-trend-change">${change == null ? '<span class="body-delta is-flat">暂无对比</span>' : bodyDeltaHtml(change, meta.digits, false).replace("较上次", `较 ${rangeLabel}起点`)}</div>
+          <div class="body-trend-change">${change == null ? '<span class="body-delta is-flat">暂无对比</span>' : `${bodyDeltaHtml(change, meta.digits, false)}<span class="body-trend-change-note">较${rangeLabel}区间起点</span>`}</div>
         </div>
         <div class="body-trend-stats">${stats}</div>
         <div class="apple-chart-card body-trend-chart">${renderBodyMetricChart(points, meta, { interactive: true })}</div>
-        <div class="section-head"><h2>${escapeHtml(meta.label)}记录</h2></div>
-        <div class="card grouped-card body-record-list">${rows || '<div class="card-note">该范围内暂无记录</div>'}</div>
-        <p class="card-note">点击曲线上的点或下方记录，可查看该次称量的全部指标。</p>`;
-      bodySheetUpdate(dialog, `${meta.label}趋势`, `${rangeLabel} · ${points.length} 条记录`, html, () => closeBodySheet());
+        <div class="section-head"><h2>${escapeHtml(meta.label)}记录</h2><span>${records.length} 条</span></div>
+        <div class="card grouped-card body-record-list">${rows || '<div class="card-note">该区间暂无记录</div>'}</div>
+        <p class="card-note">可切换日 / 周 / 月 / 6个月 / 年，或左右翻动区间，查看不同时间段的${escapeHtml(meta.label)}；数据点与记录都能打开当次完整测量。</p>`;
+      bodySheetUpdate(dialog, `${meta.label}趋势`, `${windowLabel} · ${points.length} 个数据点`, html, () => closeBodySheet());
 
-      dialog.querySelectorAll("[data-body-days]").forEach((btn) => {
-        btn.onclick = () => load(Number(btn.dataset.bodyDays));
-      });
-      dialog.querySelectorAll("[data-body-point]").forEach((dot) => {
-        dot.onclick = () => {
-          const pt = points[Number(dot.dataset.bodyPoint)];
-          if (!pt) return;
-          const rec = records.find((r) => r.date === pt.date && Number(r[metricKey]) === Number(pt.value))
-            || records.find((r) => r.date === pt.date);
-          if (rec) openBodyRecordSheet(rec, payload, dialog, () => renderTrend(payload));
-        };
-      });
-      dialog.querySelectorAll("[data-body-record]").forEach((btn) => {
-        btn.onclick = () => {
-          const rec = records.find((r) => String(r.start_ms ?? r.date) === btn.dataset.bodyRecord);
-          if (rec) openBodyRecordSheet(rec, payload, dialog, () => renderTrend(payload));
-        };
-      });
+      bindBodySheetWindow(dialog, payload,
+        (next) => load(next, null),
+        (endIso, dir) => load(scope, shiftIsoDate(endIso, dir)));
+      bindBodySheetPoints(dialog, payload, points, metricKey, renderTrend);
       void originEl;
     };
 
-    await load(days);
+    await load(scope, detailState?.endDate || null);
   }
 
   function openBodyRecordSheet(record, data, originDialog = null, onBack = null) {
@@ -6783,7 +6795,12 @@
         ${bodySparkline(series[c.key], meta.tone)}
       </button>`;
     }).join("");
-    const recordRows = records.map((r, idx) => {
+    // The page list stays scannable: newest 10 weigh-ins, with the rest folded
+    // behind one tap instead of a wall of rows.
+    const RECENT_LIMIT = 10;
+    const recordsExpanded = Boolean(detailState?.bodyRecordsExpanded);
+    const visibleRecords = recordsExpanded ? records : records.slice(0, RECENT_LIMIT);
+    const recordRows = visibleRecords.map((r, idx) => {
       const bits = [];
       if (Number.isFinite(Number(r.body_fat_rate))) bits.push(`体脂 ${fmtNum(r.body_fat_rate, 1)}%`);
       if (Number.isFinite(Number(r.muscle_mass_kg))) bits.push(`肌肉 ${fmtNum(r.muscle_mass_kg, 1)}kg`);
@@ -6795,34 +6812,75 @@
       </button>`;
     }).join("");
     const weightMeta = bodyMetricMeta("weight_kg", cardMap.weight_kg);
+    const scope = detailState && BODY_SCOPE_DAYS[detailState.scope] ? detailState.scope : BODY_DEFAULT_SCOPE;
+    // The page payload is already the current window, so sheets opening on the same
+    // scope can render instantly instead of refetching.
+    bodyTrendCache.set(`window|${scope}|${detailState?.endDate || ""}`, data);
+    const segMode = detailState?.bodySegMode === "fat" ? "fat" : "muscle";
+    const weightPoints = (series.weight_kg || []).filter((p) => Number.isFinite(Number(p.value)));
 
     body.innerHTML = `<div class="body-page">
-      <div class="apple-chart-card body-hero-card" data-body-metric="weight_kg" role="button" tabindex="0" aria-label="查看体重趋势">
-        <div class="body-hero-date">${escapeHtml(heroDate.short)}</div>
-        <div class="body-hero-main">
-          <strong class="body-hero-value">${escapeHtml(hero.primary || (Number.isFinite(Number(latest.weight_kg)) ? fmtNum(latest.weight_kg, 2) : "—"))}<span class="body-hero-unit">${escapeHtml(hero.unit || "kg")}</span></strong>
+      ${ResearchUI.segmentMarkup(SCOPE_LABELS, scope, "时间范围")}
+      <section class="card apple-chart-card body-overview">
+        ${bodyPeriodStepperHtml(data)}
+        <p class="body-overview-kicker">${escapeHtml(hero.kicker || "最近一次体重")}</p>
+        <div class="body-hero-line">
+          <strong class="body-hero-value body-tone-primary">${escapeHtml(hero.primary || (Number.isFinite(Number(latest.weight_kg)) ? fmtNum(latest.weight_kg, 2) : "—"))}<small class="body-hero-unit">${escapeHtml(hero.unit || "kg")}</small></strong>
           ${bodyDeltaHtml(hero.delta, 2)}
         </div>
-        <div class="body-hero-foot">${escapeHtml(hero.range_label || "")}</div>
-      </div>
+        <p class="body-overview-foot">${escapeHtml(hero.range_label || "")}</p>
+        <div class="body-overview-chart">${weightPoints.length
+          ? renderBodyMetricChart(weightPoints, weightMeta, { compact: true })
+          : '<div class="card-note">本区间暂无体重记录</div>'}</div>
+        <button type="button" class="body-overview-more" data-body-metric="weight_kg">查看完整趋势<span aria-hidden="true">›</span></button>
+      </section>
       ${bodyScoreRingHtml(cardMap.body_score?.value ?? latest.body_score)}
       <div class="section-head"><h2>身体成分</h2><span>点击查看趋势</span></div>
       <div class="body-metric-grid">${cardGrid || '<div class="card-note">暂无指标</div>'}</div>
-      <div class="section-head"><h2>人体成分</h2></div>
-      ${bodyCompositionHtml(latest, cardMap)}
-      <div class="section-head"><h2>体重趋势</h2><span>点击查看完整趋势</span></div>
-      <div class="apple-chart-card body-trend-preview">
-        <button type="button" class="body-trend-preview-btn" data-body-metric="weight_kg" aria-label="查看体重完整趋势">
-          ${renderBodyMetricChart(series.weight_kg || [], weightMeta, { compact: true })}
-        </button>
-      </div>
-      <div class="section-head"><h2>分段阻抗</h2></div>
-      <div class="card grouped-card body-segment-card">${bodySegmentsHtml(latest)}</div>
+      ${data.composition ? `<div class="section-head"><h2>人体成分</h2><span>占体重比例</span></div>
+      <div class="card apple-chart-card body-comp-card">${bodyCompositionHtml(data.composition)}</div>` : ""}
+      <div class="section-head"><h2>${segMode === "fat" ? "脂肪分布" : "骨骼肌分布"}</h2><span>点击部位看趋势</span></div>
+      <div class="card apple-chart-card body-silhouette-card" data-body-silhouette>${bodySilhouetteHtml(data.segments, segMode)}</div>
       <div class="section-head"><h2>最近称量</h2><span>点击查看每次详情</span></div>
-      <div class="card grouped-card body-record-list">${recordRows || '<div class="card-note">暂无记录</div>'}</div>
-      <p class="card-note">数据来自华为体脂秤，经本机数据库同步。部分早期记录仅含体重，其他指标可能缺失。</p>
+      <div class="card grouped-card body-record-list">${recordRows || '<div class="card-note">本区间暂无称量记录</div>'}</div>
+      ${records.length > RECENT_LIMIT
+        ? `<button type="button" class="body-record-more" data-body-records-toggle>${recordsExpanded ? "收起" : `展开全部 ${records.length} 次称量`}</button>`
+        : ""}
+      <p class="card-note">数据来自华为体脂秤，经本机数据库同步；体重的不同区间会显示不同统计范围。</p>
     </div>`;
 
+    ResearchUI.bindSegment(body.querySelector(".research-segment"), (nextScope) => {
+      if (!detailState) return;
+      detailState.scope = nextScope;
+      detailState.endDate = null;
+      detailState.bodyRecordsExpanded = false;
+      fetchAndRenderMetricDetail();
+    });
+    body.querySelectorAll("[data-body-step]").forEach((btn) => {
+      btn.onclick = () => {
+        if (!detailState) return;
+        const step = Number(btn.dataset.bodyStep);
+        detailState.endDate = shiftIsoDate(step < 0 ? data.window_start : data.window_end, step < 0 ? -1 : 1);
+        detailState.bodyRecordsExpanded = false;
+        fetchAndRenderMetricDetail();
+      };
+    });
+    body.querySelectorAll("[data-body-seg-mode]").forEach((btn) => {
+      btn.onclick = () => {
+        if (detailState) detailState.bodySegMode = btn.dataset.bodySegMode === "fat" ? "fat" : "muscle";
+        renderBodyDetail(body, data);
+      };
+    });
+    body.querySelectorAll("[data-body-part]").forEach((el) => {
+      const open = () => openBodySegmentSheet(el.dataset.bodyPart, data);
+      el.onclick = open;
+      el.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          open();
+        }
+      };
+    });
     body.querySelectorAll("[data-body-metric]").forEach((btn) => {
       btn.onclick = () => openBodyTrendSheet(btn.dataset.bodyMetric, data, btn);
       btn.onkeydown = (event) => {
@@ -6835,6 +6893,306 @@
     body.querySelectorAll("[data-body-record]").forEach((btn) => {
       btn.onclick = () => openBodyRecordSheet(records[Number(btn.dataset.bodyRecord)], data, null, () => closeBodySheet());
     });
+    const recordsToggle = body.querySelector("[data-body-records-toggle]");
+    if (recordsToggle) {
+      recordsToggle.onclick = () => {
+        if (!detailState) return;
+        detailState.bodyRecordsExpanded = !detailState.bodyRecordsExpanded;
+        renderBodyDetail(body, data);
+      };
+    }
+  }
+
+  function bodyRangeText(startIso, endIso) {
+    const parse = (iso) => {
+      const parts = String(iso || "").split("-").map(Number);
+      return parts.length === 3 && parts.every(Number.isFinite) ? parts : null;
+    };
+    const start = parse(startIso), end = parse(endIso);
+    if (!start || !end) return "";
+    const [sy, sm, sd] = start;
+    const [ey, em, ed] = end;
+    if (sy === ey && sm === em && sd === ed) return `${sy}年${sm}月${sd}日`;
+    return sy === ey
+      ? `${sy}年${sm}月${sd}日 – ${em}月${ed}日`
+      : `${sy}年${sm}月${sd}日 – ${ey}年${em}月${ed}日`;
+  }
+
+  function shiftIsoDate(iso, deltaDays) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ""))) return iso;
+    const day = new Date(`${iso}T12:00:00`);
+    day.setDate(day.getDate() + deltaDays);
+    return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+  }
+
+  function bodyPeriodStepperHtml(data) {
+    const label = bodyRangeText(data.window_start, data.window_end);
+    if (!label) return "";
+    return `<div class="period-stepper">
+      <button type="button" class="stepper-arrow" data-body-step="-1" aria-label="上一周期" ${data.has_prev_window ? "" : "disabled"}>‹</button>
+      <div class="stepper-label">${escapeHtml(label)}</div>
+      <button type="button" class="stepper-arrow" data-body-step="1" aria-label="下一周期" ${data.has_next_window ? "" : "disabled"}>›</button>
+    </div>`;
+  }
+
+  // 人体成分 donut — the four masses the scale reports, in the same order the
+  // official app lists them (水分 → 蛋白质 → 脂肪量 → 骨盐量). They add up to the
+  // measured weight, so the ring doubles as a sanity check on the import.
+  function bodyCompositionHtml(composition) {
+    const parts = composition?.parts || [];
+    if (!parts.length) return "";
+    const COLORS = { water: "#4C9EFF", protein: "#9B7BFF", fat: "#FF9F45", bone: "#7C8AA0" };
+    const C = 2 * Math.PI * 44;
+    let acc = 0;
+    const arcs = parts.map((p) => {
+      const len = (Number(p.pct) || 0) / 100 * C;
+      const seg = `<circle cx="60" cy="60" r="44" fill="none" stroke="${COLORS[p.key] || "#888"}" stroke-width="13" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 60 60)"/>`;
+      acc += len;
+      return seg;
+    }).join("");
+    const rows = parts.map((p) => `<div class="body-comp-row">
+        <i class="body-comp-dot" style="background:${COLORS[p.key] || "#888"}"></i>
+        <span class="body-comp-name">${escapeHtml(p.label)}</span>
+        <strong class="body-comp-value">${fmtNum(p.kg, 2)}<small>kg</small></strong>
+        <span class="body-comp-pct">${fmtNum(p.pct, 1)}%</span>
+      </div>`).join("");
+    return `<div class="body-comp">
+      <div class="body-comp-donut">
+        <svg viewBox="0 0 120 120" role="img" aria-label="人体成分占比">
+          <circle cx="60" cy="60" r="44" fill="none" stroke="var(--body-track)" stroke-width="13"/>
+          ${arcs}
+        </svg>
+        <span class="body-comp-center"><small>体重</small><strong>${fmtNum(composition.weight_kg, 2)}</strong><small>kg</small></span>
+      </div>
+      <div class="body-comp-legend">${rows}</div>
+    </div>`;
+  }
+
+  // Body silhouette built from the segmental muscle/fat values the scale already
+  // solved. Huawei writes five segments, so the figure is a simple front-facing
+  // body split into 左右臂 / 躯干 / 左右腿 — no impedance inversion involved.
+  function bodySilhouetteHtml(segments, mode = "muscle") {
+    if (!segments?.available || !(segments.parts || []).length) {
+      return '<div class="card-note">本次测量没有分段成分。华为体脂秤站立称重后会写入左右臂、躯干和左右腿的肌肉与脂肪量。</div>';
+    }
+    const field = mode === "fat" ? "fat_kg" : "muscle_kg";
+    const byKey = Object.fromEntries(segments.parts.map((p) => [p.key, p]));
+    const nums = segments.parts.map((p) => Number(p[field])).filter(Number.isFinite);
+    // Rank-based shading: with only five parts an absolute min/max scale always
+    // renders "pale arms, dark legs" because limbs differ by design. Ranking keeps
+    // the five segments comparable while preserving their order.
+    const sorted = [...new Set(nums)].sort((a, b) => a - b);
+    const ratio = (key) => {
+      const part = byKey[key];
+      const value = Number(part?.[field]);
+      if (!Number.isFinite(value)) return null;
+      if (sorted.length <= 1) return 0.5;
+      const at = sorted.indexOf(value);
+      return at < 0 ? 0.5 : at / (sorted.length - 1);
+    };
+
+    // Heat scale: low values keep the surface colour, high values go deep, so the
+    // figure reads like a scale report instead of five flat grey blocks.
+    const dark = getTheme() === "dark";
+    const hue = mode === "fat" ? 26 : 148;
+    const sat = mode === "fat" ? 78 : 58;
+    const lLow = dark ? 32 : 80;
+    const lHigh = dark ? 66 : 35;
+    const scaleFill = (r) => {
+      if (r == null) return { fill: "var(--body-track)", ink: "var(--text-3)" };
+      const l = lLow + (lHigh - lLow) * r;
+      return {
+        fill: `hsl(${hue} ${sat}% ${l.toFixed(1)}%)`,
+        ink: l > 58 ? "#141416" : "#FFFFFF",
+      };
+    };
+    const cLow = `hsl(${hue} ${sat}% ${lLow}%)`;
+    const cHigh = `hsl(${hue} ${sat}% ${lHigh}%)`;
+
+    // Standing front view: shoulders taper into a waist and flare at the hips, arms
+    // hang slightly away from the body, legs taper to the ankles.
+    const TRUNK_PATH = "M120,52 C106,52 89,56 86,66 C83,77 88,97 90,115 C92,130 96,142 96,152 C96,166 91,178 90,190 C90,199 103,204 120,204 C137,204 150,199 150,190 C149,178 144,166 144,152 C144,142 148,130 150,115 C152,97 157,77 154,66 C151,56 134,52 120,52 Z";
+    const ARM_PATH = "M90,64 C78,72 71,90 68,110 C65,131 63,158 65,182 C66,197 71,208 78,210 C85,211 88,203 87,192 C85,169 86,143 90,119 C93,101 98,83 102,71 Z";
+    const LEG_PATH = "M91,196 C87,215 86,236 88,256 C90,272 93,290 94,306 C95,318 96,330 97,339 C98,345 104,347 108,346 C112,345 114,342 114,337 C114,328 112,316 111,304 C110,288 109,270 110,252 C111,232 113,212 116,196 Z";
+    const LABEL_POS = {
+      trunk: [120, 130],
+      left_arm: [77, 148],
+      right_arm: [163, 148],
+      left_leg: [99, 270],
+      right_leg: [141, 270],
+    };
+    const edge = dark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.85)";
+    const partGroup = (key, path, mirror = false) => {
+      const part = byKey[key];
+      const value = Number(part?.[field]);
+      const { fill, ink } = scaleFill(ratio(key));
+      const [tx, ty] = LABEL_POS[key];
+      const aria = part && Number.isFinite(value)
+        ? `${part.label}${mode === "fat" ? "脂肪" : "肌肉"} ${fmtNum(value, 2)} 千克`
+        : `${byKey[key]?.label || ""}暂无数据`;
+      return `<g class="body-part" data-body-part="${key}" role="button" tabindex="0" aria-label="${escapeHtml(aria)}">
+        <path d="${path}" fill="${fill}" stroke="${edge}" stroke-width="1.1" stroke-linejoin="round"${mirror ? ' transform="translate(240 0) scale(-1 1)"' : ""}/>
+        ${Number.isFinite(value) ? `<text class="body-part-value" x="${tx}" y="${ty}" text-anchor="middle" fill="${ink}">${fmtNum(value, 1)}</text>` : ""}
+      </g>`;
+    };
+
+    const legendRows = segments.parts.map((part) => {
+      const active = Number.isFinite(Number(part[field]));
+      return `<button type="button" class="body-seg-row" data-body-part="${part.key}">
+        <span class="body-seg-name"><i class="body-seg-dot" style="background:${scaleFill(ratio(part.key)).fill}"></i>${escapeHtml(part.label)}</span>
+        <span class="body-seg-muscle ${mode === "muscle" ? "is-active" : ""}">${Number.isFinite(Number(part.muscle_kg)) ? fmtNum(part.muscle_kg, 2) : "—"}<small>kg</small></span>
+        <span class="body-seg-fat ${mode === "fat" ? "is-active" : ""}">${Number.isFinite(Number(part.fat_kg)) ? fmtNum(part.fat_kg, 2) : "—"}<small>kg</small></span>
+        <span class="body-seg-pct">${active && Number.isFinite(Number(part[mode === "fat" ? "fat_pct" : "muscle_pct"])) ? `${fmtNum(part[mode === "fat" ? "fat_pct" : "muscle_pct"], 0)}%` : "—"}</span>
+      </button>`;
+    }).join("");
+    const balance = segments.balance || {};
+    // 肌肉/脂肪 两种模式各用各的左右差，否则脂肪视图会显示肌肉差值。
+    const isFat = mode === "fat";
+    const legGap = isFat ? balance.leg_fat_diff_kg : balance.leg_diff_kg;
+    const armGap = isFat ? balance.arm_fat_diff_kg : balance.arm_diff_kg;
+    const layerName = isFat ? "脂肪" : "肌肉";
+    const balanceText = [
+      Number.isFinite(Number(legGap)) ? `双腿${layerName}差 ${fmtNum(legGap, 2)} kg` : "",
+      Number.isFinite(Number(armGap)) ? `双臂${layerName}差 ${fmtNum(armGap, 2)} kg` : "",
+    ].filter(Boolean).join(" · ");
+
+    return `<div class="body-silhouette-head">
+      <div class="body-seg-mode" role="group" aria-label="人体成分显示">
+        <button type="button" class="${mode === "muscle" ? "active" : ""}" data-body-seg-mode="muscle" aria-pressed="${mode === "muscle"}">肌肉</button>
+        <button type="button" class="${mode === "fat" ? "active" : ""}" data-body-seg-mode="fat" aria-pressed="${mode === "fat"}">脂肪</button>
+      </div>
+      <span class="body-silhouette-date">${escapeHtml(segments.date || "")}</span>
+    </div>
+    <div class="body-silhouette-stage">
+      <svg class="body-silhouette-svg" viewBox="0 0 240 372" role="img" aria-label="人体分段${mode === "fat" ? "脂肪" : "肌肉"}分布图">
+        <ellipse class="body-figure-shadow" cx="120" cy="358" rx="46" ry="7"/>
+        <path class="body-figure-neutral" d="M110,44 L130,44 L131,60 L109,60 Z"/>
+        ${partGroup("left_arm", ARM_PATH)}
+        ${partGroup("right_arm", ARM_PATH, true)}
+        ${partGroup("left_leg", LEG_PATH)}
+        ${partGroup("right_leg", LEG_PATH, true)}
+        ${partGroup("trunk", TRUNK_PATH)}
+        <ellipse class="body-figure-head" cx="120" cy="27" rx="17.5" ry="20"/>
+      </svg>
+    </div>
+    <div class="body-scale">
+      <span>低</span>
+      <i class="body-scale-bar" style="background:linear-gradient(90deg, ${cLow}, ${cHigh})"></i>
+      <span>高</span>
+      <em>分段${mode === "fat" ? "脂肪" : "肌肉"}分布</em>
+    </div>
+    <div class="body-silhouette-totals">
+      <span>${mode === "fat" ? "分段脂肪合计" : "分段肌肉合计"}<strong>${fmtNum(mode === "fat" ? segments.total_fat_kg : segments.total_muscle_kg, 2)}<small>kg</small></strong></span>
+      ${balanceText ? `<span class="body-silhouette-balance">${escapeHtml(balanceText)}</span>` : ""}
+    </div>
+    <div class="body-seg-table">
+      <div class="body-seg-row is-head"><span class="body-seg-name">部位</span><span class="body-seg-muscle">肌肉</span><span class="body-seg-fat">脂肪</span><span class="body-seg-pct">${mode === "fat" ? "脂肪率" : "肌肉率"}</span></div>
+      ${legendRows}
+    </div>`;
+  }
+
+  // Clicking a body part used to show only the latest weigh-in. It now opens the
+  // same 日/周/月/6个月/年 trend sheet as the metric cards, for that part's muscle
+  // and fat values, so history stays reachable straight from the silhouette.
+  async function openBodySegmentSheet(partKey, data) {
+    const PART_LABELS = { left_arm: "左臂", right_arm: "右臂", trunk: "躯干", left_leg: "左腿", right_leg: "右腿" };
+    const label = (data?.segments?.parts || []).find((p) => p.key === partKey)?.label
+      || PART_LABELS[partKey] || "部位";
+    const muscleKey = `${partKey}_muscle_kg`;
+    const fatKey = `${partKey}_fat_kg`;
+    let mode = detailState?.bodySegMode === "fat" ? "fat" : "muscle";
+    let scope = detailState && BODY_SCOPE_DAYS[detailState.scope] ? detailState.scope : BODY_DEFAULT_SCOPE;
+    const loading = '<div class="card"><div class="card-note">正在加载该部位数据…</div></div>';
+    const dialog = openBodySheet({
+      title: `${label}趋势`,
+      subtitle: "正在加载…",
+      html: loading,
+      onBack: () => closeBodySheet(),
+    });
+
+    const load = async (nextScope, endDate) => {
+      scope = nextScope in BODY_SCOPE_DAYS ? nextScope : BODY_DEFAULT_SCOPE;
+      bodySheetUpdate(dialog, `${label}趋势`, "正在加载…", loading, () => closeBodySheet());
+      let payload;
+      try {
+        payload = await loadBodyWindow(scope, endDate || null);
+      } catch (error) {
+        if (dialog.isConnected && bodySheet === dialog) {
+          bodySheetUpdate(dialog, `${label}趋势`, "加载失败", `<div class="card"><div class="card-note">加载部位数据失败：${escapeHtml(error.message)}</div></div>`, () => closeBodySheet());
+        }
+        return;
+      }
+      if (!dialog.isConnected || bodySheet !== dialog) return;
+      render(payload);
+    };
+
+    const render = (payload) => {
+      const isFat = mode === "fat";
+      const key = isFat ? fatKey : muscleKey;
+      const meta = {
+        key,
+        label: `${label}${isFat ? "脂肪" : "肌肉"}量`,
+        unit: "kg",
+        digits: 2,
+        tone: isFat ? "warm" : "green",
+      };
+      const points = (payload.segment_series?.[key] || []).filter((p) => Number.isFinite(Number(p.value)));
+      const vals = points.map((p) => Number(p.value));
+      const first = points[0];
+      const last = points[points.length - 1];
+      const min = vals.length ? Math.min(...vals) : null;
+      const max = vals.length ? Math.max(...vals) : null;
+      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      const change = vals.length > 1 ? Number(last.value) - Number(first.value) : null;
+      const part = (payload.segments?.parts || []).find((p) => p.key === partKey);
+      const records = (payload.records || []).filter((r) => Number.isFinite(Number(r[key])));
+      const rows = records.slice(0, 60).map((r) => `<button type="button" class="body-record-row" data-body-record="${escapeHtml(r.start_ms ?? r.date)}">
+        <span class="body-record-main"><strong>${escapeHtml(bodyDateParts(r).full)}</strong><small>点击查看当次完整测量</small></span>
+        <span class="body-record-value body-tone-${meta.tone}">${fmtNum(r[key], 2)}<small>kg</small></span>
+        <span class="body-record-chevron">›</span>
+      </button>`).join("");
+      const stats = [
+        ["最新", last ? fmtNum(last.value, 2) : "—"],
+        ["最低", min == null ? "—" : fmtNum(min, 2)],
+        ["最高", max == null ? "—" : fmtNum(max, 2)],
+        ["平均", avg == null ? "—" : fmtNum(avg, 2)],
+      ].map(([labelText, value]) => `<div><span>${labelText}</span><strong>${value}</strong></div>`).join("");
+      const windowLabel = bodyRangeText(payload.window_start, payload.window_end);
+      const html = `
+        ${bodySheetWindowHtml(payload, scope)}
+        <div class="body-seg-mode" role="group" aria-label="显示指标">
+          <button type="button" class="${isFat ? "" : "active"}" data-body-seg-mode="muscle" aria-pressed="${!isFat}">肌肉</button>
+          <button type="button" class="${isFat ? "active" : ""}" data-body-seg-mode="fat" aria-pressed="${isFat}">脂肪</button>
+        </div>
+        <div class="body-seg-detail">
+          <div><span>当前肌肉量</span><strong class="body-tone-green">${Number.isFinite(Number(part?.muscle_kg)) ? fmtNum(part.muscle_kg, 2) : "—"}<small>kg</small></strong></div>
+          <div><span>当前脂肪量</span><strong class="body-tone-warm">${Number.isFinite(Number(part?.fat_kg)) ? fmtNum(part.fat_kg, 2) : "—"}<small>kg</small></strong></div>
+          <div><span>肌肉占比</span><strong>${Number.isFinite(Number(part?.muscle_pct)) ? `${fmtNum(part.muscle_pct, 1)}%` : "—"}</strong></div>
+        </div>
+        <div class="body-trend-summary">
+          <div><span>${isFat ? "脂肪量" : "肌肉量"}</span><strong class="body-tone-${meta.tone}">${last ? fmtNum(last.value, 2) : "—"}<small>kg</small></strong></div>
+          <div class="body-trend-change">${change == null ? '<span class="body-delta is-flat">暂无对比</span>' : `${bodyDeltaHtml(change, 2, false)}<span class="body-trend-change-note">较区间起点</span>`}</div>
+        </div>
+        <div class="body-trend-stats">${stats}</div>
+        <div class="apple-chart-card body-trend-chart">${renderBodyMetricChart(points, meta, { interactive: true })}</div>
+        <div class="section-head"><h2>${escapeHtml(meta.label)}记录</h2><span>${records.length} 条</span></div>
+        <div class="card grouped-card body-record-list">${rows || '<div class="card-note">该区间暂无该部位数据</div>'}</div>
+        <p class="card-note">分段成分由体脂秤称重时算出；上方三个数值取 ${escapeHtml(windowLabel)} 内最近一次测量，切换时间范围或左右翻页可查看该部位的历史变化。</p>`;
+      bodySheetUpdate(dialog, `${meta.label}趋势`, `${windowLabel} · ${points.length} 个数据点`, html, () => closeBodySheet());
+
+      bindBodySheetWindow(dialog, payload,
+        (next) => load(next, null),
+        (endIso, dir) => load(scope, shiftIsoDate(endIso, dir)));
+      dialog.querySelectorAll("[data-body-seg-mode]").forEach((btn) => {
+        btn.onclick = () => {
+          mode = btn.dataset.bodySegMode === "fat" ? "fat" : "muscle";
+          render(payload);
+        };
+      });
+      bindBodySheetPoints(dialog, payload, points, key, render);
+    };
+
+    await load(scope, detailState?.endDate || null);
   }
 
   function renderTemperatureDetail(body, data) {
@@ -9718,7 +10076,7 @@
       { metric: "vo2max", scope: "6M", title: "最大摄氧量 (VO₂ Max)", color: "var(--apple-red)", bg: "rgba(255,59,48,0.12)", val: ath.vo2max?.latest != null ? `${fmtNum(ath.vo2max.latest, 1)} mL/kg·min` : "-" },
       { metric: "training_index", scope: "M", title: "训练指数与负荷", color: "var(--apple-blue)", bg: "rgba(0,122,255,0.12)", val: ath.training_index?.tsb != null ? `${ath.training_index.tsb >= 0 ? "+" : ""}${fmtNum(ath.training_index.tsb, 1)} 分` : "-" },
       { metric: "running_index", scope: "6M", title: "跑步指数 (RAI)", color: "var(--apple-green)", bg: "rgba(40,205,65,0.12)", val: ath.running_index?.latest != null ? `${fmtNum(ath.running_index.latest, 1)} 分` : "-" },
-      { metric: "body", scope: "W", title: "体重与身体成分", color: "var(--apple-red)", bg: "rgba(255,45,85,0.12)", val: "查看趋势 ›" },
+      { metric: "body", scope: "6M", title: "体重与身体成分", color: "var(--apple-red)", bg: "rgba(255,45,85,0.12)", val: "查看趋势" },
     ];
 
   }

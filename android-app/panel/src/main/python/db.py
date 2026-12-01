@@ -267,6 +267,7 @@ BODY_COLS = [
     "moisture_kg", "moisture_rate", "bone_salt_kg", "protein_rate",
     "basal_metabolism_kcal", "visceral_fat_level", "body_score", "body_age",
     "height_cm", "impedance_ohm", "segment_impedance_json",
+    "heart_rate_bpm", "waist_hip_ratio", "asmi",
     "left_arm_muscle_kg", "right_arm_muscle_kg", "trunk_muscle_kg",
     "left_leg_muscle_kg", "right_leg_muscle_kg",
     "left_arm_fat_kg", "right_arm_fat_kg", "trunk_fat_kg",
@@ -282,6 +283,10 @@ BODY_SEG_COMP_COLS = [
     "left_arm_fat_kg", "right_arm_fat_kg", "trunk_fat_kg",
     "left_leg_fat_kg", "right_leg_fat_kg",
 ]
+
+# Cards the official app also shows (v1.6.0): heart rate at the weigh-in,
+# estimated waist-to-hip ratio, appendicular skeletal muscle index.
+BODY_V16_COLS = ["heart_rate_bpm", "waist_hip_ratio", "asmi"]
 
 
 def _configure_connection(con: sqlite3.Connection, readonly: bool = False) -> sqlite3.Connection:
@@ -326,6 +331,9 @@ def _migrate_schema(con: sqlite3.Connection) -> None:
                 height_cm REAL,
                 impedance_ohm REAL,
                 segment_impedance_json TEXT,
+                heart_rate_bpm REAL,
+                waist_hip_ratio REAL,
+                asmi REAL,
                 left_arm_muscle_kg REAL,
                 right_arm_muscle_kg REAL,
                 trunk_muscle_kg REAL,
@@ -345,6 +353,9 @@ def _migrate_schema(con: sqlite3.Connection) -> None:
         # Segmental composition landed in v1.3.0; older databases need the columns
         # added before the importer can write them.
         for col in BODY_SEG_COMP_COLS:
+            if col not in body_cols:
+                con.execute(f"ALTER TABLE body_measurements ADD COLUMN {col} REAL;")
+        for col in BODY_V16_COLS:
             if col not in body_cols:
                 con.execute(f"ALTER TABLE body_measurements ADD COLUMN {col} REAL;")
     con.commit()

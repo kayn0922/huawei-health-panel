@@ -47,6 +47,13 @@ BODY_CORE_TYPES: dict[int, tuple[str, int]] = {
     2030: ("body_age", 1),
     2056: ("height_cm", 1),
     2032: ("impedance_ohm", 2),
+    # Huawei's own derived card values. 2051 is the heart rate the scale recorded
+    # with the weigh-in (2002 carries the same number but is only written on a
+    # minority of sessions), 2070 the estimated waist-to-hip ratio and 2072 the
+    # appendicular skeletal muscle index (ASMI, kg/m²).
+    2051: ("heart_rate_bpm", 0),
+    2070: ("waist_hip_ratio", 3),
+    2072: ("asmi", 2),
 }
 
 # Segmental bio-impedance (ohm) -> stored as a compact JSON object on each weigh-in.
