@@ -11792,7 +11792,7 @@
                 : (Math.abs(s.dist_m - 1000) <= 5 ? `第${escapeHtml(s.sn)}公里` : `${fmtNum(s.dist_m, 0)}米`);
               return `
                 <div class="split-row">
-                  <div class="split-idx">${segLabel}${s.duration>0?`<small class="seg-time">${fmtDurationSec(s.duration)}</small>`:""}</div>
+                  <div class="split-idx">${segLabel}${s.duration>0 && Math.abs(s.duration - s.pace) > 3 ? `<small class="seg-time">${fmtDurationSec(s.duration)}</small>`:""}</div>
                   <div class="split-bar-wrap">
                     <div class="split-bar-top">
                       <span class="split-pace-num">${s.pace > 0 ? (isCycling ? fmtSpeedKmh(s.pace) : (isSwimming ? fmtSwimPace(s.pace) : fmtPace(s.pace))) : "-"}</span>
@@ -12035,8 +12035,8 @@
           </div>
           <div class="wo-te-body">
             ${teA || teB ? `<div class="wo-te-gauges">
-              ${gauge("有氧效果", teA, p.green)}
-              ${gauge("无氧效果", teB, p.purple)}
+              ${teA ? gauge("有氧效果", teA, p.green) : ""}
+              ${teB ? gauge("无氧效果", teB, p.purple) : ""}
             </div>` : ""}
             <div class="kv-list wo-te-rows">
               ${rows.map((r) => `<div class="kv-row"><span class="kv-k">${escapeHtml(r.k)}</span><span class="kv-v">${escapeHtml(r.v)}</span></div>`).join("")}
@@ -12194,7 +12194,8 @@
     const hasEle = pts.some((pt) => pt.ele_m !== null && pt.ele_m !== undefined);
     const dynRows = [];
     const avgGctNum = dyn.avg_gct_ms || dyn.mAvgGroundContactTime || d.avg_gct_ms;
-    const avgVoNum = dyn.avg_v_osc_cm ?? (dyn.mAvgVerticalOscillation ? Number(dyn.mAvgVerticalOscillation) / 10 : null);
+    const avgVoNumRaw = dyn.avg_v_osc_cm ?? (dyn.mAvgVerticalOscillation ? Number(dyn.mAvgVerticalOscillation) / 10 : null);
+    const avgVoNum = avgVoNumRaw && avgVoNumRaw > 0.3 ? avgVoNumRaw : null;
     if (avgGctNum) dynRows.push({ label: "平均触地时间", value: `${Math.round(avgGctNum)} 毫秒` });
     if (avgVoNum) dynRows.push({ label: "平均垂直振幅", value: `${fmtNum(avgVoNum, 1)} 厘米` });
     if (dyn.avg_vertical_ratio) dynRows.push({ label: "垂直步幅比", value: `${fmtNum(dyn.avg_vertical_ratio, 1)} %` });

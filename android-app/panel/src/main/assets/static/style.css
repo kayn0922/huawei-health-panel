@@ -2286,7 +2286,7 @@ html[data-theme="dark"] .icon-moon { display: none; }
 
 .hr-zone-row {
   display: grid;
-  grid-template-columns: 108px minmax(0, 1fr) 64px;
+  grid-template-columns: 124px minmax(0, 1fr) 60px;
   align-items: center;
   gap: 10px;
 }
@@ -2296,8 +2296,11 @@ html[data-theme="dark"] .icon-moon { display: none; }
 }
 
 .hr-zone-name {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hr-zone-bpm {
@@ -3158,7 +3161,7 @@ tr:last-child td { border-bottom: none; }
   .metric-spark { width: 124px; height: 44px; }
   .scrub-value { font-size: 30px; }
   .fit-stat-val { font-size: 24px; }
-  .hr-zone-row { grid-template-columns: 92px minmax(0, 1fr) 56px; }
+  .hr-zone-row { grid-template-columns: 112px minmax(0, 1fr) 56px; }
   .card-header .action-group #wo-gpx-btn { display: none !important; }
   .vitals-row { grid-template-columns: 96px minmax(0, 1fr) 64px; gap: 8px; }
 }

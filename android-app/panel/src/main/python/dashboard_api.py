@@ -2746,6 +2746,12 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
                 dt_s = (ser[i + 1]["elapsed_s"] - pt["elapsed_s"]) if i < len(ser) - 1 else 5.0
                 if dt_s > 0 and pt.get("pace_s_per_km"):
                     dur_by_zone[_zone_idx(float(pt["pace_s_per_km"]))] += dt_s
+        if not any(dur_by_zone) and detail["gps_track"]:
+            ser = [pt for pt in detail["gps_track"] if pt.get("pace_s_per_km")]
+            for i, pt in enumerate(ser):
+                dt_s = (ser[i + 1]["elapsed_s"] - pt["elapsed_s"]) if i < len(ser) - 1 else 5.0
+                if dt_s > 0:
+                    dur_by_zone[_zone_idx(float(pt["pace_s_per_km"]))] += dt_s
         total_zone = sum(dur_by_zone)
         if total_zone > 0:
             detail["pace_zones"] = [
