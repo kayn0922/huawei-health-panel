@@ -6083,6 +6083,7 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 .body-metric-foot .body-delta { padding: 1px 5px; font-size: 9px; }
 .body-spark { position: absolute; right: 6px; top: 9px; width: 38px; height: 15px; opacity: .4; pointer-events: none; }
 
+
 .body-composition-card { display: flex; align-items: center; gap: 16px; padding: 15px 16px; }
 .body-composition-ring { position: relative; width: 104px; height: 104px; flex: none; }
 .body-composition-ring svg { width: 100%; height: 100%; display: block; }

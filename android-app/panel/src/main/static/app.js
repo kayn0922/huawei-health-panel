@@ -6933,7 +6933,6 @@
         <span class="body-metric-value${isText ? " is-text" : ""}">${isText ? escapeHtml(String(c.value ?? "—")) : fmtNum(c.value, meta.digits)}<small>${escapeHtml(meta.unit)}</small></span>
         <span class="body-metric-foot">${foot}</span>
         ${bandNote}
-        ${isText ? "" : bodySparkline(series[c.key], meta.tone)}
         ${refLine}
       </button>`;
     }).join("");
