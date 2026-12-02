@@ -24,7 +24,7 @@ import vascular_research as vascular
 import respiratory_research as respiratory
 from health_import import (
     BODY_IMPORT_VERSION,
-    extract_body_measurements, extract_daily_summary, extract_devices, extract_ecg,
+    extract_body_girths, extract_body_measurements, extract_daily_summary, extract_devices, extract_ecg,
     extract_sleep_sessions, extract_vitals, extract_workouts,
 )
 
@@ -206,15 +206,31 @@ def import_snapshot(
                             ).fetchone()[0]
                         except sqlite3.Error:
                             body_existing = 0
+                        try:
+                            girth_existing = target.execute(
+                                "SELECT COUNT(*) FROM body_girths;"
+                            ).fetchone()[0]
+                        except sqlite3.Error:
+                            girth_existing = 0
                         if body_existing < 10 or body_prev_version < BODY_IMPORT_VERSION:
                             body_min_mod, body_window = None, None
                         else:
                             body_min_mod, body_window = min_mod_ms, window_start_ms
+                        # Circumference sessions are written just as sparsely as weigh-ins
+                        # and arrive with their own timestamps, so the first sync after the
+                        # upgrade has to walk the whole history once.
+                        if girth_existing == 0:
+                            girth_min_mod, girth_window = None, None
+                        else:
+                            girth_min_mod, girth_window = body_min_mod, body_window
                         upsert_batch(target, {
                             "vitals_points": vitals,
                             "ecg_records": extract_ecg(source_db, timezone, now_ms),
                             "body_measurements": extract_body_measurements(
                                 source_db, timezone, now_ms, body_min_mod, body_window
+                            ),
+                            "body_girths": extract_body_girths(
+                                source_db, timezone, now_ms, girth_min_mod, girth_window
                             ),
                         })
                         with target:

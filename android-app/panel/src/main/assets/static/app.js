@@ -430,11 +430,34 @@
   const isNarrowPhone = () => window.innerWidth < 640;
 
   // -----------------------------------------------------------------------
-  // Theme Engine (Light / OLED Dark + Liquid Glass)
+  // Theme Engine (Light / Auto / OLED Dark + Liquid Glass)
   // -----------------------------------------------------------------------
 
   function getTheme() {
     return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  }
+
+  // 用户选择的偏好（light / dark / auto），与解析后的实际主题分开保存：
+  // 自动模式下 dataset.theme 仍只有 light|dark，所有既有样式无需改动。
+  function getThemeMode() {
+    try {
+      const mode = localStorage.getItem("hwh_theme_mode");
+      if (mode === "auto" || mode === "light" || mode === "dark") return mode;
+    } catch (_) {}
+    return getTheme();
+  }
+
+  function systemPrefersDark() {
+    try {
+      return Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function resolveTheme(mode) {
+    if (mode === "auto") return systemPrefersDark() ? "dark" : "light";
+    return mode === "dark" ? "dark" : "light";
   }
 
   function getThemePalette() {
@@ -509,19 +532,22 @@
   }
 
   function applyTheme(mode) {
-    const theme = mode === "dark" ? "dark" : "light";
+    const pref = mode === "auto" ? "auto" : mode === "dark" ? "dark" : "light";
+    const theme = resolveTheme(pref);
     document.documentElement.dataset.theme = theme;
     try {
       localStorage.setItem("hwh_theme", theme);
+      localStorage.setItem("hwh_theme_mode", pref);
     } catch (_) {}
     const meta = $("theme-color-meta");
     if (meta) meta.content = theme === "dark" ? "#000000" : "#F2F2F7";
     syncNativeTheme(theme);
-    const lbl = $("sidebar-theme-label");
-    if (lbl) lbl.textContent = theme === "dark" ? "浅色外观" : "深色外观";
+    applyThemeLabels(pref, theme);
 
     document.querySelectorAll("#more-theme-segmented .seg-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.themeVal === theme);
+      const active = b.dataset.themeVal === pref;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
     });
 
     invalidateViewRenderCaches({ clearData: false });
@@ -543,7 +569,24 @@
     scheduleHiddenDomPrewarm();
   }
 
+  function applyThemeLabels(pref, theme) {
+    // 快捷按钮的文案描述"点一下会变成什么"：自动模式回到浅色，其余在浅/深之间切换。
+    const label = pref === "auto"
+      ? "自动外观"
+      : theme === "dark" ? "浅色外观" : "深色外观";
+    const quick = $("sidebar-theme-label");
+    if (quick) quick.textContent = label;
+    const state = $("theme-mode-state");
+    if (state) {
+      state.textContent = pref === "auto"
+        ? `自动（当前${theme === "dark" ? "深色" : "浅色"}）`
+        : theme === "dark" ? "深色" : "浅色";
+    }
+  }
+
   function toggleTheme() {
+    // 自动模式下快捷按钮直接把用户带回显式选择，之后才在浅色 / 深色之间来回切，
+    // 这样点一下必然有可见变化，不会出现"点了没反应"的错觉。
     applyTheme(getTheme() === "dark" ? "light" : "dark");
   }
 
@@ -554,6 +597,17 @@
   document.querySelectorAll("#more-theme-segmented .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => applyTheme(btn.dataset.themeVal));
   });
+
+  // 自动模式跟随系统外观：系统切换深/浅色时无需重启应用。
+  (function watchSystemTheme() {
+    if (!window.matchMedia) return;
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => {
+      if (getThemeMode() === "auto") applyTheme("auto");
+    };
+    if (typeof query.addEventListener === "function") query.addEventListener("change", onChange);
+    else if (typeof query.addListener === "function") query.addListener(onChange);
+  })();
 
   // -----------------------------------------------------------------------
   // General Helpers & API
@@ -897,12 +951,14 @@
 
   function showAppShell() {
     $("app-shell").classList.remove("hidden");
-    const theme = getTheme();
+    const pref = getThemeMode();
+    const theme = resolveTheme(pref);
     document.querySelectorAll("#more-theme-segmented .seg-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.themeVal === theme);
+      const active = b.dataset.themeVal === pref;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
     });
-    const lbl = $("sidebar-theme-label");
-    if (lbl) lbl.textContent = theme === "dark" ? "浅色外观" : "深色外观";
+    applyThemeLabels(pref, theme);
   }
 
   function openLocalImport() {
@@ -6475,6 +6531,17 @@
     height_cm: { label: "身高", unit: "cm", digits: 1, tone: "teal" },
     impedance_ohm: { label: "阻抗", unit: "Ω", digits: 1, tone: "indigo" },
     body_score: { label: "身体得分", unit: "分", digits: 0, tone: "green" },
+    // 身体围度 — Huawei records these in its 身体数据 page (mm in the database, cm here).
+    chest_cm: { label: "胸围", unit: "cm", digits: 1, tone: "blue" },
+    waist_cm: { label: "腰围", unit: "cm", digits: 1, tone: "orange" },
+    hip_cm: { label: "臀围", unit: "cm", digits: 1, tone: "purple" },
+    arm_cm: { label: "大臂围", unit: "cm", digits: 1, tone: "teal" },
+    thigh_cm: { label: "大腿围", unit: "cm", digits: 1, tone: "green" },
+    calf_cm: { label: "小腿围", unit: "cm", digits: 1, tone: "indigo" },
+    shoulder_cm: { label: "肩宽", unit: "cm", digits: 1, tone: "warm" },
+    head_cm: { label: "头围", unit: "cm", digits: 1, tone: "teal" },
+    leg_length_cm: { label: "腿长", unit: "cm", digits: 1, tone: "blue" },
+    arm_length_cm: { label: "臂长", unit: "cm", digits: 1, tone: "purple" },
   };
   const BODY_METRIC_ORDER = [
     "bmi", "body_fat_rate", "skeletal_muscle_mass_kg",
@@ -6489,6 +6556,9 @@
     { title: "身体测量", keys: ["weight_kg", "height_cm", "bmi", "body_fat_rate", "body_fat_mass_kg", "muscle_mass_kg", "skeletal_muscle_mass_kg"] },
     { title: "成分与代谢", keys: ["fat_free_mass_kg", "moisture_rate", "moisture_kg", "protein_rate", "protein_mass_kg", "bone_salt_kg", "basal_metabolism_kcal"] },
     { title: "身体评估", keys: ["asmi", "waist_hip_ratio", "visceral_fat_level", "body_type", "body_shape", "body_score", "body_age", "heart_rate_bpm", "impedance_ohm"] },
+    // Huawei writes circumferences on their own schedule, so a weigh-in often has
+    // none; the group is dropped entirely when this measurement carries no girth.
+    { title: "身体围度", skipEmpty: true, keys: ["chest_cm", "waist_cm", "hip_cm", "arm_cm", "thigh_cm", "calf_cm", "shoulder_cm", "head_cm", "leg_length_cm", "arm_length_cm"] },
   ];
   // 日/周/月/6个月/年 on the body page map to a real window length, matching the
   // 5-way scope segment used by every other metric screen.
@@ -6925,6 +6995,115 @@
     await load(scope, detailState?.endDate || null);
   }
 
+  function bodyGirthSectionHtml(data) {
+    const girths = data.girths || {};
+    const items = (girths.items || []).filter((i) => Number.isFinite(Number(i.value)));
+    if (!items.length) return "";
+    const primary = items.filter((i) => i.primary);
+    const extra = items.filter((i) => !i.primary);
+    const card = (item) => {
+      const deltaHtml = Number.isFinite(Number(item.delta))
+        ? bodyDeltaHtml(Number(item.delta), item.digits || 1, false)
+        : `<span>${(item.series || []).length} 次记录</span>`;
+      return `<button type="button" class="body-girth-card body-tone-${item.tone || "teal"}" data-girth-key="${escapeHtml(item.key)}" aria-label="查看${escapeHtml(item.label)}趋势">
+        <span class="body-girth-label">${escapeHtml(item.label)}</span>
+        <span class="body-girth-value">${fmtNum(item.value, item.digits || 1)}<small>${escapeHtml(item.unit || "cm")}</small></span>
+        <span class="body-girth-foot">${deltaHtml}</span>
+      </button>`;
+    };
+    const row = (item) => {
+      const deltaHtml = Number.isFinite(Number(item.delta))
+        ? bodyDeltaHtml(Number(item.delta), item.digits || 1, false) : "";
+      return `<button type="button" class="body-girth-row" data-girth-key="${escapeHtml(item.key)}">
+        <span class="body-girth-row-label">${escapeHtml(item.label)}</span>
+        <span class="body-girth-row-value body-tone-${item.tone || "teal"}">${fmtNum(item.value, item.digits || 1)}<small>${escapeHtml(item.unit || "cm")}</small></span>
+        <span class="body-girth-row-delta">${deltaHtml}</span>
+        <span class="body-record-chevron">›</span>
+      </button>`;
+    };
+    return `<div class="section-head"><h2>身体围度</h2><span>最近 ${escapeHtml(girths.date || "")}</span></div>
+      <div class="body-girth-grid">${primary.map(card).join("")}</div>
+      ${extra.length ? `<div class="card grouped-card body-girth-extra">${extra.map(row).join("")}</div>` : ""}
+      <p class="card-note">围度来自华为运动健康「身体数据」，与体重分开记录；华为体脂秤只记录大臂围，没有单独的小臂围。</p>`;
+  }
+
+  async function openGirthTrendSheet(girthKey, data) {
+    const seed = (data.girths?.items || []).find((i) => i.key === girthKey);
+    if (!seed) return;
+    let scope = detailState && BODY_SCOPE_DAYS[detailState.scope] ? detailState.scope : BODY_DEFAULT_SCOPE;
+    const loading = '<div class="card"><div class="card-note">正在加载围度数据…</div></div>';
+    const dialog = openBodySheet({
+      title: `${seed.label}趋势`, subtitle: "正在加载…", html: loading, onBack: () => closeBodySheet(),
+    });
+
+    const render = (payload) => {
+      const item = (payload.girths?.items || []).find((i) => i.key === girthKey)
+        || { ...seed, series: [] };
+      const meta = {
+        key: girthKey, label: item.label || seed.label,
+        unit: item.unit || "cm", digits: item.digits ?? 1, tone: item.tone || "teal",
+      };
+      const points = (item.series || []).filter((p) => Number.isFinite(Number(p.value)));
+      const vals = points.map((p) => Number(p.value));
+      const last = points[points.length - 1];
+      const min = vals.length ? Math.min(...vals) : null;
+      const max = vals.length ? Math.max(...vals) : null;
+      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      const change = vals.length > 1 ? vals[vals.length - 1] - vals[0] : null;
+      const windowLabel = bodyRangeText(payload.window_start, payload.window_end);
+      const rangeLabel = SCOPE_LABELS.find((s) => s.id === scope)?.label || "区间";
+      const stats = [
+        ["最新", last ? fmtNum(last.value, meta.digits) : "—"],
+        ["最低", min == null ? "—" : fmtNum(min, meta.digits)],
+        ["最高", max == null ? "—" : fmtNum(max, meta.digits)],
+        ["平均", avg == null ? "—" : fmtNum(avg, meta.digits)],
+      ].map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("");
+      const reversed = [...points].reverse();
+      const rows = reversed.slice(0, 80).map((p, i) => {
+        const before = reversed[i + 1];
+        const delta = before ? Number(p.value) - Number(before.value) : null;
+        return `<div class="body-detail-kv">
+          <span class="body-kv-label">${escapeHtml(p.date)}</span>
+          <span class="body-kv-value body-tone-${meta.tone}">${fmtNum(p.value, meta.digits)}<small>${escapeHtml(meta.unit)}</small></span>
+          <span class="body-kv-delta">${delta == null ? "" : bodyDeltaHtml(delta, meta.digits, false)}</span>
+        </div>`;
+      }).join("");
+      const html = `
+        ${bodySheetWindowHtml(payload, scope)}
+        <div class="body-trend-summary">
+          <div><span>当前</span><strong class="body-tone-${meta.tone}">${last ? fmtNum(last.value, meta.digits) : "—"}<small>${escapeHtml(meta.unit)}</small></strong></div>
+          <div class="body-trend-change">${change == null ? '<span class="body-delta is-flat">暂无对比</span>' : `${bodyDeltaHtml(change, meta.digits, false)}<span class="body-trend-change-note">较${rangeLabel}区间起点</span>`}</div>
+        </div>
+        <div class="body-trend-stats">${stats}</div>
+        <div class="apple-chart-card body-trend-chart">${renderBodyMetricChart(points, meta, {})}</div>
+        <div class="section-head"><h2>${escapeHtml(meta.label)}记录</h2><span>${points.length} 次</span></div>
+        <div class="card grouped-card body-kv-card">${rows || '<div class="card-note">该区间暂无围度记录</div>'}</div>
+        <p class="card-note">围度按「身体数据」的测量时间单独排列，与体重不是同一次称量；华为以毫米存储，面板换算为厘米显示。</p>`;
+      bodySheetUpdate(dialog, `${meta.label}趋势`, `${windowLabel} · ${points.length} 次记录`, html, () => closeBodySheet());
+      bindBodySheetWindow(dialog, payload,
+        (next) => load(next, null),
+        (endIso, dir) => load(scope, shiftIsoDate(endIso, dir)));
+    };
+
+    const load = async (nextScope, endDate) => {
+      scope = nextScope in BODY_SCOPE_DAYS ? nextScope : BODY_DEFAULT_SCOPE;
+      bodySheetUpdate(dialog, `${seed.label}趋势`, "正在加载…", loading, () => closeBodySheet());
+      let payload;
+      try {
+        payload = await loadBodyWindow(scope, endDate || null);
+      } catch (error) {
+        if (dialog.isConnected && bodySheet === dialog) {
+          bodySheetUpdate(dialog, `${seed.label}趋势`, "加载失败", `<div class="card"><div class="card-note">加载围度失败：${escapeHtml(error.message)}</div></div>`, () => closeBodySheet());
+        }
+        return;
+      }
+      if (!dialog.isConnected || bodySheet !== dialog) return;
+      render(payload);
+    };
+
+    await load(scope, detailState?.endDate || null);
+  }
+
   function openBodyRecordSheet(record, data, originDialog = null, onBack = null) {
     if (!record) return;
     const dialog = originDialog && originDialog.isConnected ? originDialog : openBodySheet({
@@ -6936,7 +7115,11 @@
     const previous = idx >= 0 && idx + 1 < allRecords.length ? allRecords[idx + 1] : null;
     const cardMap = Object.fromEntries((data.cards || []).map((c) => [c.key, c]));
     const groupsHtml = BODY_DETAIL_GROUPS.map((group) => {
-      const rows = group.keys.map((key) => {
+      const keys = group.skipEmpty
+        ? group.keys.filter((key) => record[key] != null && Number.isFinite(Number(record[key])))
+        : group.keys;
+      if (!keys.length) return "";
+      const rows = keys.map((key) => {
         const meta = bodyMetricMeta(key, cardMap[key]);
         const value = record[key];
         const delta = Number.isFinite(Number(value)) && previous && Number.isFinite(Number(previous[key]))
@@ -7054,6 +7237,7 @@
       <div class="body-metric-grid">${cardGrid || '<div class="card-note">暂无指标</div>'}</div>
       ${data.composition ? `<div class="section-head"><h2>人体成分</h2><span>占体重比例</span></div>
       <div class="card apple-chart-card body-comp-card">${bodyCompositionHtml(data.composition)}</div>` : ""}
+      ${bodyGirthSectionHtml(data)}
       ${bodyClassificationHtml(data.classification)}
       <div class="section-head"><h2>${segMode === "fat" ? "脂肪分布" : "骨骼肌分布"}</h2><span>点击部位看趋势</span></div>
       <div class="card apple-chart-card body-silhouette-card" data-body-silhouette>${bodySilhouetteHtml(data.segments, segMode)}</div>
@@ -7105,6 +7289,9 @@
           btn.click();
         }
       };
+    });
+    body.querySelectorAll("[data-girth-key]").forEach((btn) => {
+      btn.onclick = () => openGirthTrendSheet(btn.dataset.girthKey, data);
     });
     body.querySelectorAll("[data-body-record]").forEach((btn) => {
       btn.onclick = () => openBodyRecordSheet(records[Number(btn.dataset.bodyRecord)], data, null, () => closeBodySheet());

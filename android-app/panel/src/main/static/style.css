@@ -6318,3 +6318,33 @@ dialog.body-detail-sheet.is-closing .body-sheet-surface { animation: bodySheetOu
 .liver-risk-legend { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-3); }
 .liver-stat-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--text-2); }
 .liver-stat-row strong { font-size: 14px; color: var(--apple-orange); }
+
+/* 身体围度 — 华为运动健康「身体数据」里的胸围/腰围/臀围/大臂围/大腿围/小腿围 */
+.body-girth-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.body-girth-card { position: relative; overflow: hidden; min-height: 84px; padding: 11px 10px 9px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); text-align: left; display: flex; flex-direction: column; gap: 3px; box-shadow: var(--shadow-card); cursor: pointer; transition: transform .12s ease; }
+.body-girth-card:active { transform: scale(.975); }
+.body-girth-label { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.body-girth-value { font-size: 18px; font-weight: 750; line-height: 1.15; color: inherit; font-variant-numeric: tabular-nums; }
+.body-girth-value small { font-size: 9px; color: var(--text-3); font-weight: 600; margin-left: 2px; }
+.body-girth-foot { min-height: 14px; font-size: 10px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.body-girth-foot .body-delta { font-size: 10px; padding: 0; background: none; }
+.body-girth-extra { padding: 2px 14px; }
+.body-girth-row { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 10px; width: 100%; padding: 11px 0; border: 0; border-bottom: 1px solid var(--border); background: none; text-align: left; cursor: pointer; }
+.body-girth-row:last-child { border-bottom: 0; }
+.body-girth-row-label { font-size: 13px; color: var(--text-2); }
+.body-girth-row-value { font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.body-girth-row-value small { font-size: 10px; color: var(--text-3); margin-left: 2px; }
+.body-girth-row-delta { min-width: 58px; text-align: right; }
+.body-girth-row-delta .body-delta { font-size: 10px; padding: 2px 5px; }
+
+@media (max-width: 340px) {
+  .body-girth-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 外观三档（浅色 / 自动 / OLED 深色）：窄屏时收紧内边距，避免挤成一团 */
+#more-theme-segmented { flex-wrap: nowrap; }
+#more-theme-segmented .seg-btn { padding: 6px 10px; }
+@media (max-width: 420px) {
+  #more-theme-segmented { padding: 2px; gap: 1px; }
+  #more-theme-segmented .seg-btn { padding: 5px 7px; font-size: 11px; }
+}

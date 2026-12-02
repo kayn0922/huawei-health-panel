@@ -2879,6 +2879,10 @@ BODY_RECORD_FIELDS: tuple[tuple[str, int], ...] = (
     *( (col, digits) for col, _label, _unit, digits in BODY_METRIC_FIELDS ),
     ("body_fat_mass_kg", 2),
     ("protein_mass_kg", 2),
+    # Circumferences merged in from body_girths (same date as the weigh-in).
+    ("chest_cm", 1), ("waist_cm", 1), ("hip_cm", 1), ("arm_cm", 1),
+    ("thigh_cm", 1), ("calf_cm", 1), ("shoulder_cm", 1), ("head_cm", 1),
+    ("leg_length_cm", 1), ("arm_length_cm", 1),
 )
 
 # Segmental body composition the scale already solved from its own impedance model.
@@ -2889,6 +2893,24 @@ BODY_SEGMENT_PARTS: tuple[tuple[str, str, str, str], ...] = (
     ("trunk", "躯干", "trunk_muscle_kg", "trunk_fat_kg"),
     ("left_leg", "左腿", "left_leg_muscle_kg", "left_leg_fat_kg"),
     ("right_leg", "右腿", "right_leg_muscle_kg", "right_leg_fat_kg"),
+)
+
+
+# Body circumferences the official "身体数据" page shows. Huawei stores them in
+# millimetres under the 400020xxx ids; health_import already converted to cm.
+# (column, label, unit, digits, tone, primary) — the six girths the user asked for
+# come first, then the extra lengths the same H5 bundle records.
+GIRTH_FIELDS: tuple[tuple[str, str, str, int, str, bool], ...] = (
+    ("chest_cm", "胸围", "cm", 1, "blue", True),
+    ("waist_cm", "腰围", "cm", 1, "orange", True),
+    ("hip_cm", "臀围", "cm", 1, "purple", True),
+    ("arm_cm", "大臂围", "cm", 1, "teal", True),
+    ("thigh_cm", "大腿围", "cm", 1, "green", True),
+    ("calf_cm", "小腿围", "cm", 1, "indigo", True),
+    ("shoulder_cm", "肩宽", "cm", 1, "warm", False),
+    ("head_cm", "头围", "cm", 1, "teal", False),
+    ("leg_length_cm", "腿长", "cm", 1, "blue", False),
+    ("arm_length_cm", "臂长", "cm", 1, "purple", False),
 )
 
 
@@ -2995,6 +3017,73 @@ def _body_table_exists(con: sqlite3.Connection) -> bool:
         return False
 
 
+def _attach_body_girths(
+    con: sqlite3.Connection,
+    window_rows: list[dict[str, Any]],
+    window_start: dt.date,
+    window_end: dt.date,
+) -> dict[str, Any] | None:
+    """Merge body circumferences into the weigh-in rows and build the card block.
+
+    Huawei records a circumference set on its own timestamp (minutes away from the
+    weigh-in), so it can never be read from ``body_measurements`` directly. The newest
+    set of a date is copied onto every weigh-in row of that date — that is what lets
+    测量详情 list the girth of the same day — and the per-metric series feed the
+    身体围度 cards and their trend sheets.
+    """
+    try:
+        girth_rows = [dict(r) for r in con.execute(
+            "SELECT * FROM body_girths WHERE date BETWEEN ? AND ? ORDER BY start_ms ASC;",
+            (window_start.isoformat(), window_end.isoformat()),
+        )]
+    except sqlite3.Error:
+        return None  # databases created before circumferences were imported
+
+    if not girth_rows:
+        return None
+
+    newest_by_date: dict[str, dict[str, Any]] = {}
+    for g in girth_rows:
+        newest_by_date[g["date"]] = g
+    for r in window_rows:
+        g = newest_by_date.get(r["date"])
+        if not g:
+            continue
+        for col, *_rest in GIRTH_FIELDS:
+            if g.get(col) is not None:
+                r[col] = g[col]
+
+    items = []
+    for col, label, unit, ndigits, tone, primary in GIRTH_FIELDS:
+        pts = [
+            {"date": g["date"], "value": round(float(g[col]), ndigits)}
+            for g in girth_rows if g.get(col) is not None
+        ]
+        if not pts:
+            continue
+        value = pts[-1]["value"]
+        prev = pts[-2]["value"] if len(pts) > 1 else None
+        items.append({
+            "key": col, "label": label, "unit": unit, "digits": ndigits,
+            "tone": tone, "primary": primary,
+            "value": value, "date": pts[-1]["date"], "prev": prev,
+            "delta": round(value - prev, ndigits) if prev is not None else None,
+            "series": pts,
+        })
+
+    waist_hip = [
+        {"date": g["date"], "value": round(float(g["waist_hip_ratio"]), 3)}
+        for g in girth_rows if g.get("waist_hip_ratio") is not None
+    ]
+    return {
+        "available": bool(items),
+        "date": girth_rows[-1]["date"],
+        "count": len(girth_rows),
+        "items": items,
+        "waist_hip": waist_hip,
+    }
+
+
 def get_body_measurements(
     db_path: str | Path, days: int = 365, end_date: str | None = None
 ) -> dict[str, Any]:
@@ -3039,6 +3128,9 @@ def get_body_measurements(
             r for r in rows
             if window_start <= dt.date.fromisoformat(r["date"]) <= window_end
         ]
+        # Circumferences first: the merge below stamps them onto the weigh-in rows of
+        # the same date, and 测量详情 / records are built from those rows.
+        girths = _attach_body_girths(con, window_rows, window_start, window_end)
 
         # Latest non-null value for each metric inside the window.
         latest: dict[str, Any] = {}
@@ -3204,6 +3296,11 @@ def get_body_measurements(
                 continue
             classification[key] = {"code": number, "label": class_labels.get(key, "")}
 
+        # Body circumferences live in their own table because Huawei timestamps them
+        # separately from the weigh-in. _attach_body_girths() already merged the newest
+        # girth set of each date onto that date's weigh-in rows, so 测量详情 can list
+        # them; `girths` only carries the card block for the 身体围度 section.
+
         return {
             "empty": False,
             "total": len(window_rows),
@@ -3222,6 +3319,7 @@ def get_body_measurements(
             "reference": reference,
             "segments": segments,
             "segment_series": segment_series,
+            "girths": girths,
             "records": records,
             "composition": composition,
             "classification": classification,

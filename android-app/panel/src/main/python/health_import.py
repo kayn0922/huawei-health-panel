@@ -90,13 +90,39 @@ BODY_SEG_COMP_TYPES: dict[int, tuple[str, int]] = {
     2069: ("trunk_fat_kg", 3),
 }
 
+# Body circumferences ("身体数据" in the official app). Huawei keeps every girth in
+# millimetres under the 400020xxx KIT_* ids that its own 体重 / AI 体态 H5 bundles
+# declare (files/h5pro/com.huawei.health.h5.weight/.../app.js):
+#   KIT_CHEST_GIRTH 400020224, KIT_WAIST_GIRTH 400020916, KIT_HIP_GIRTH 400020363,
+#   KIT_THIGH_GIRTH 400020146, KIT_SHANK_GIRTH 400020738, KIT_LARGE_ARM_GIRTH
+#   400020525, KIT_SHOULDER_WIDTH 400020550, KIT_HEAD_GIRTH 400020135,
+#   KIT_LEG_LENGTH 400020732, KIT_ARM_LENGTH 400020010.
+# Cross-checked on a real 2026-12-01 record: 腰围 865 mm / 臀围 986 mm = 0.877, the
+# same 0.88 waist-to-hip ratio the app reports. The H5 divides by 10 before display,
+# so the panel stores centimetres. Girth sessions carry their own timestamp (minutes
+# away from the weigh-in) and never repeat 2004, so they are imported into a separate
+# table instead of being anchored to a weigh-in like the composition points.
+BODY_GIRTH_TYPES: dict[int, tuple[str, int]] = {
+    400020224: ("chest_cm", 1),
+    400020916: ("waist_cm", 1),
+    400020363: ("hip_cm", 1),
+    400020146: ("thigh_cm", 1),
+    400020738: ("calf_cm", 1),
+    400020525: ("arm_cm", 1),
+    400020550: ("shoulder_cm", 1),
+    400020135: ("head_cm", 1),
+    400020732: ("leg_length_cm", 1),
+    400020010: ("arm_length_cm", 1),
+}
+BODY_GIRTH_RATIO_TYPE = 400020652  # 腰臀比: already a ratio, never divided by 10
+
 # All body-related type_ids we scan for, so a group is only emitted when a real
 # weight reading (2004) anchors it.
 # Version of the body_measurements column set. Bumped whenever new type_ids start
 # being written as columns: the importer compares it with the value stored in
 # sync_meta and re-extracts the whole weigh-in history on upgrade, otherwise old
 # rows keep NULL in the new columns (the incremental cursor never revisits them).
-BODY_IMPORT_VERSION = 5
+BODY_IMPORT_VERSION = 6
 
 BODY_ALL_TYPES: set[int] = set(BODY_CORE_TYPES) | set(BODY_SEGMENT_TYPES) | {
     2002, 2051, 2054, 2055, 2059, 2060, 2061, 2062, 2063, 2064,
@@ -434,6 +460,67 @@ def extract_body_measurements(
             json.dumps(extra, ensure_ascii=False, separators=(",", ":")) if extra else None
         )
         out.append(row)
+    return out
+
+
+def extract_body_girths(
+    con: sqlite3.Connection,
+    tz: datetime.timezone,
+    now_ms: int,
+    min_mod_ms: int | None,
+    window_start_ms: int | None,
+) -> list[dict[str, Any]]:
+    """Group Huawei's circumference points by measurement timestamp.
+
+    Unlike the composition points these sessions are not anchored on a weight
+    reading: the app stores a girth set on its own timestamp (usually a few minutes
+    from the weigh-in). A row is emitted only when it actually carries at least one
+    girth, so the 400020332/400020598 flags alone never create an empty record.
+    """
+    ids = sorted(BODY_GIRTH_TYPES) + [BODY_GIRTH_RATIO_TYPE]
+    placeholders = ",".join(str(k) for k in ids)
+    sql = (
+        "SELECT type_id, start_time, value FROM sample_point_health "
+        f"WHERE merged = 0 AND type_id IN ({placeholders})"
+    )
+    params: list[Any] = []
+    if min_mod_ms is not None:
+        sql += " AND (modified_time >= ? OR start_time >= ?)"
+        params.extend([min_mod_ms, min_mod_ms])
+    elif window_start_ms is not None:
+        sql += " AND start_time >= ?"
+        params.append(window_start_ms)
+    sql += " ORDER BY start_time ASC, type_id ASC"
+
+    grouped: dict[int, dict[int, float]] = defaultdict(dict)
+    for r in con.execute(sql, params):
+        # Girths are millimetres (hundreds), the waist-to-hip ratio is a fraction
+        # just under 1, so the two need different sanity floors.
+        floor = 0.3 if int(r["type_id"]) == BODY_GIRTH_RATIO_TYPE else 1.0
+        val = _clean_float(r["value"], min_v=floor, max_v=5000.0)
+        if val is None:
+            continue
+        grouped[int(r["start_time"])][int(r["type_id"])] = val
+
+    out: list[dict[str, Any]] = []
+    for ts_ms in sorted(grouped):
+        points = grouped[ts_ms]
+        row: dict[str, Any] = {
+            "start_ms": ts_ms,
+            "date": ms_to_date(ts_ms, tz),
+            "start_iso": ms_to_iso(ts_ms, tz),
+            "updated_at_ms": now_ms,
+        }
+        filled = False
+        for tid, (col, ndigits) in BODY_GIRTH_TYPES.items():
+            if tid in points:
+                row[col] = round(points[tid] / 10.0, ndigits)  # mm -> cm
+                filled = True
+        if BODY_GIRTH_RATIO_TYPE in points:
+            row["waist_hip_ratio"] = round(points[BODY_GIRTH_RATIO_TYPE], 3)
+            filled = True
+        if filled:
+            out.append(row)
     return out
 
 

@@ -215,6 +215,25 @@ CREATE TABLE IF NOT EXISTS body_measurements (
     updated_at_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_body_date ON body_measurements(date);
+
+CREATE TABLE IF NOT EXISTS body_girths (
+    start_ms INTEGER PRIMARY KEY,
+    date TEXT NOT NULL,
+    start_iso TEXT NOT NULL,
+    chest_cm REAL,
+    waist_cm REAL,
+    hip_cm REAL,
+    thigh_cm REAL,
+    calf_cm REAL,
+    arm_cm REAL,
+    shoulder_cm REAL,
+    head_cm REAL,
+    leg_length_cm REAL,
+    arm_length_cm REAL,
+    waist_hip_ratio REAL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_girth_date ON body_girths(date);
 """
 
 DAILY_COLS = [
@@ -287,6 +306,15 @@ BODY_SEG_COMP_COLS = [
 # Cards the official app also shows (v1.6.0): heart rate at the weigh-in,
 # estimated waist-to-hip ratio, appendicular skeletal muscle index.
 BODY_V16_COLS = ["heart_rate_bpm", "waist_hip_ratio", "asmi", "body_type_code", "body_shape_code"]
+
+# Body circumferences (v2.0.0). Huawei writes them in millimetres under the
+# 400020xxx ids; health_import converts to centimetres before they reach here.
+GIRTH_COLS = [
+    "start_ms", "date", "start_iso",
+    "chest_cm", "waist_cm", "hip_cm", "thigh_cm", "calf_cm", "arm_cm",
+    "shoulder_cm", "head_cm", "leg_length_cm", "arm_length_cm",
+    "waist_hip_ratio", "updated_at_ms",
+]
 
 
 def _configure_connection(con: sqlite3.Connection, readonly: bool = False) -> sqlite3.Connection:
@@ -408,6 +436,7 @@ def upsert_batch(con: sqlite3.Connection, payload: dict[str, Any]) -> dict[str, 
         "workouts": 0,
         "devices": 0,
         "body_measurements": 0,
+        "body_girths": 0,
     }
     now_ms = int(payload.get("synced_at_ms") or 0)
 
@@ -464,6 +493,15 @@ def upsert_batch(con: sqlite3.Connection, payload: dict[str, Any]) -> dict[str, 
             con.executemany(sql, vals)
             counts["body_measurements"] = len(vals)
 
+        girth_rows = payload.get("body_girths") or []
+        if girth_rows:
+            girth_coalesce = set(GIRTH_COLS) - {"start_ms", "date", "start_iso", "updated_at_ms"}
+            sql = _build_upsert_sql("body_girths", GIRTH_COLS, ["start_ms"], coalesce_cols=girth_coalesce)
+            vals = [tuple(row.get(c, now_ms if c == "updated_at_ms" else None) for c in GIRTH_COLS)
+                    for row in girth_rows]
+            con.executemany(sql, vals)
+            counts["body_girths"] = len(vals)
+
         device_rows = payload.get("devices") or []
         if device_rows:
             sql = _build_upsert_sql("devices", ["id", "device_name", "model", "manufacturer", "firmware_version"], ["id"])
@@ -499,7 +537,7 @@ def get_db_status(db_path: str | Path) -> dict[str, Any]:
     con = open_health_db(path, readonly=True)
     try:
         counts = {}
-        for tbl in ("daily_summary", "sleep_sessions", "vitals_points", "workouts", "devices", "body_measurements"):
+        for tbl in ("daily_summary", "sleep_sessions", "vitals_points", "workouts", "devices", "body_measurements", "body_girths"):
             try:
                 counts[tbl] = con.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()[0]
             except sqlite3.OperationalError:
