@@ -6457,11 +6457,12 @@
   }
 
   function bodyRefPillHtml(ref, digits = 1, unit = "") {
-    const info = bodyRefInfo(ref, digits, unit);
-    if (!info || !info.status) return "";
+    // Accept either a full ref (bands + status) or a bare {label, tone} status.
+    const status = ref?.status || (ref?.label ? ref : null);
+    if (!status || !status.label) return "";
     // Keep the pill short: "标准(临界)" -> "临界" so it fits a 3-column card.
-    const label = info.status.label.replace(/^标准\((.+)\)$/, "$1");
-    return `<span class="body-ref-pill is-${escapeHtml(info.status.tone)}">${escapeHtml(label)}</span>`;
+    const label = String(status.label).replace(/^标准\((.+)\)$/, "$1");
+    return `<span class="body-ref-pill is-${escapeHtml(status.tone || "ok")}">${escapeHtml(label)}</span>`;
   }
 
   function bodyDeltaHtml(delta, digits = 1, withLabel = true) {
