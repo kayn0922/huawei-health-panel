@@ -24,6 +24,7 @@ import vascular_research as vascular
 import respiratory_research as respiratory
 from health_import import (
     BODY_IMPORT_VERSION,
+    WORKOUT_IMPORT_VERSION,
     extract_body_girths, extract_body_measurements, extract_daily_summary, extract_devices, extract_ecg,
     extract_sleep_sessions, extract_vitals, extract_workouts,
 )
@@ -166,6 +167,7 @@ def import_snapshot(
                         "last_mode": str(mode_label or "本机导入"),
                         "last_source_modified_ms": str(max_mod_ms),
                         "body_import_version": str(BODY_IMPORT_VERSION),
+                        "workout_import_version": str(WORKOUT_IMPORT_VERSION),
                     }
                     if source_db_signature:
                         meta["source_db_signature"] = str(source_db_signature)
@@ -181,8 +183,21 @@ def import_snapshot(
                             body_prev_version = int(row[0]) if row else 0
                         except (sqlite3.Error, TypeError, ValueError):
                             body_prev_version = 0
+                        try:
+                            row = target.execute(
+                                "SELECT value FROM sync_meta WHERE key='workout_import_version';"
+                            ).fetchone()
+                            workout_prev_version = int(row[0]) if row else 0
+                        except (sqlite3.Error, TypeError, ValueError):
+                            workout_prev_version = 0
+                        # Workout detail streams (distance / power / running form) only exist
+                        # on rows written after this version, so an upgrade re-walks them once.
+                        if workout_prev_version < WORKOUT_IMPORT_VERSION:
+                            wo_min_mod, wo_window = None, None
+                        else:
+                            wo_min_mod, wo_window = min_mod_ms, window_start_ms
                         workouts, workout_stats = extract_workouts(
-                            source_db, timezone, now_ms, True, window_start_ms, min_mod_ms
+                            source_db, timezone, now_ms, True, wo_window, wo_min_mod
                         )
                         upsert_batch(target, {"workouts": workouts})
                         upsert_batch(target, {

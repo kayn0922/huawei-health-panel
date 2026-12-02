@@ -2326,6 +2326,101 @@ html[data-theme="dark"] .icon-moon { display: none; }
   font-variant-numeric: tabular-nums;
 }
 
+/* Workout pace-zone distribution (device runPaceZoneConfig buckets) */
+.wo-zone-block {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.wo-zone-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-2);
+  gap: 2px;
+}
+
+.wo-zone-bar > span {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+}
+
+.wo-zone-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.wo-zone-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1.1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.wo-zone-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.wo-zone-name {
+  font-weight: 700;
+}
+
+.wo-zone-range {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.wo-zone-dur {
+  color: var(--text-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Workout training-effect gauges */
+.wo-te-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wo-te-gauges {
+  display: flex;
+  gap: 26px;
+  align-items: flex-start;
+}
+
+.wo-te-gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 78px;
+}
+
+.wo-te-ring {
+  width: 64px;
+  height: 64px;
+}
+
+.wo-te-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.wo-te-rows .kv-row:first-child {
+  border-top: none;
+}
+
 /* Apple Fitness Splits Visual List */
 .splits-list {
   display: flex;

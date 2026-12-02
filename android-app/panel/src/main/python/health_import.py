@@ -124,6 +124,11 @@ BODY_GIRTH_RATIO_TYPE = 400020652  # 腰臀比: already a ratio, never divided b
 # rows keep NULL in the new columns (the incremental cursor never revisits them).
 BODY_IMPORT_VERSION = 6
 
+# Version of the persisted workout detail payload. Bumped whenever new sample
+# streams (per-second distance, power, running form) start being written, so the
+# whole workout history is re-extracted once instead of waiting for a new sync.
+WORKOUT_IMPORT_VERSION = 2
+
 BODY_ALL_TYPES: set[int] = set(BODY_CORE_TYPES) | set(BODY_SEGMENT_TYPES) | {
     2002, 2051, 2054, 2055, 2059, 2060, 2061, 2062, 2063, 2064,
     2065, 2066, 2067, 2068, 2069, 2070, 2072, 2075, 2090,
@@ -528,23 +533,37 @@ def _parse_workout_track(
     raw_text: str,
     start_ms: int,
     include_gps: bool,
-) -> tuple[
-    str | None,          # splits_json
-    list[list[Any]],     # cadence_series
-    int,                 # rp_samples_count
-    list[list[Any]],     # posture_series
-    bytes | None,        # track_points_gz_b64 (str actually)
-    int,                 # has_gps
-    int,                 # gps_point_count
-]:
-    if not raw_text:
-        return None, [], 0, [], None, 0, 0
+) -> dict[str, Any]:
+    """Parse the semicolon key-value track stream Huawei writes into sample_sequence.
 
-    splits: list[dict[str, str]] = []
+    Besides the GPS track this yields the device's own per-second distance
+    (`tp=dis`) and power (`tp=apw` / `tp=ext`) samples, the running-form stream
+    (`tp=rp`) and — for treadmill sessions that carry no `tp=sec` rows — a split
+    table rebuilt from the per-kilometre pace map (`tp=pm2`).
+    """
+    out: dict[str, Any] = {
+        "splits_json": None,
+        "cadence_series": [],
+        "rp_samples_count": 0,
+        "posture_series": [],
+        "track_gz_b64": None,
+        "has_gps": 0,
+        "gps_point_count": 0,
+        "distance_series": [],
+        "power_series": [],
+    }
+    if not raw_text:
+        return out
+
+    splits: list[dict[str, Any]] = []
     sr_pairs: list[tuple[int, int]] = []
     hr_pairs: list[tuple[int, int]] = []
     alti_pairs: list[tuple[int, float]] = []
     lbs_raw: list[tuple[int, float, float, float]] = []
+    dist_pairs: list[tuple[float, float]] = []
+    ext_power: list[tuple[float, float]] = []
+    apw_power: list[tuple[float, float]] = []
+    km_paces: list[tuple[float, float]] = []  # (distance_m, pace_s_per_km)
     rp_count = 0
     posture_series: list[list[Any]] = []
 
@@ -581,6 +600,41 @@ def _parse_workout_track(
                     alti_pairs.append((ts_ms, alt))
             except (KeyError, ValueError):
                 pass
+        elif tp == "dis":
+            # k = elapsed second, v = cumulative metres (indoor sessions included)
+            try:
+                el = float(kv["k"])
+                dv = _clean_float(kv["v"], min_v=0.0, max_v=300000.0)
+                if dv is not None:
+                    dist_pairs.append((el, dv))
+            except (KeyError, ValueError):
+                pass
+        elif tp == "ext":
+            # k = elapsed second; analogPower is the watch's running/cycling power
+            try:
+                el = float(kv["k"])
+                pw = _clean_float(kv.get("analogPower"), min_v=0.0, max_v=3000.0)
+                if pw is not None and pw > 0:
+                    ext_power.append((el, pw))
+            except (KeyError, ValueError):
+                pass
+        elif tp == "apw":
+            try:
+                k = float(kv["k"])
+                el = (k - start_ms) / 1000.0 if k > 1e11 else k
+                pw = _clean_float(kv["v"], min_v=0.0, max_v=3000.0)
+                if pw is not None and pw > 0 and el >= 0:
+                    apw_power.append((el, pw))
+            except (KeyError, ValueError):
+                pass
+        elif tp == "pm2":
+            try:
+                d = float(kv["d"])
+                p = _clean_float(kv["p"], min_v=0.0, max_v=3000.0)
+                if d > 0 and p is not None and p > 0:
+                    km_paces.append((d, p))
+            except (KeyError, ValueError):
+                pass
         elif tp == "rp":
             rp_count += 1
             try:
@@ -589,7 +643,24 @@ def _parse_workout_track(
                     el_s = round(float(kv["k"]), 1)
                     gtb = round(float(kv.get("gtb", 0.0)), 2)
                     vo = round(float(kv.get("vo", 0.0)), 2)
-                    posture_series.append([el_s, gct, gtb, vo])
+                    gia = _clean_float(kv.get("gia"), min_v=0.0, max_v=30.0)
+                    sa = _clean_float(kv.get("sa"), min_v=0.0, max_v=90.0)
+                    vr = _clean_float(kv.get("vr"), min_v=0.0, max_v=30.0)
+                    sl = _clean_float(kv.get("sl"), min_v=0.0, max_v=300.0)
+                    aht = _clean_float(kv.get("aht"), min_v=0.0, max_v=500.0)
+                    row = [
+                        el_s, gct, gtb, vo,
+                        round(gia, 2) if gia else None,
+                        round(sa, 1) if sa else None,
+                        round(vr, 2) if vr else None,
+                        round(sl, 1) if sl else None,
+                        round(aht, 1) if aht else None,
+                    ]
+                    # Most firmware leaves the extra form channels empty; drop the
+                    # trailing nulls so the stored payload stays compact.
+                    while len(row) > 4 and row[-1] is None:
+                        row.pop()
+                    posture_series.append(row)
             except (KeyError, ValueError):
                 pass
         elif tp == "lbs" and include_gps:
@@ -609,11 +680,61 @@ def _parse_workout_track(
     sr_pairs.sort(key=lambda x: x[0])
     hr_pairs.sort(key=lambda x: x[0])
     alti_pairs.sort(key=lambda x: x[0])
+    dist_pairs.sort(key=lambda x: x[0])
+    # `ext` and `apw` carry the same watt samples; prefer the elapsed-second one.
+    power_pairs = ext_power if ext_power else apw_power
+    power_pairs.sort(key=lambda x: x[0])
 
     cadence_series = [
         [round((ts - start_ms) / 1000.0, 1), spm]
         for ts, spm in sr_pairs
     ]
+    if len(cadence_series) > 600:
+        step = len(cadence_series) / 600.0
+        cadence_series = [cadence_series[min(len(cadence_series) - 1, int(round(i * step)))] for i in range(600)]
+    if len(posture_series) > 600:
+        step = len(posture_series) / 600.0
+        posture_series = [posture_series[min(len(posture_series) - 1, int(round(i * step)))] for i in range(600)]
+
+    # The watch logs one distance sample per second; thin it to ~300 points so the
+    # JSON stays small while keeping the shape of the curve.
+    if dist_pairs:
+        step = max(1, len(dist_pairs) // 300)
+        sampled = dist_pairs[::step]
+        if sampled[-1] != dist_pairs[-1]:
+            sampled.append(dist_pairs[-1])
+        out["distance_series"] = [[round(el, 1), round(m, 1)] for el, m in sampled]
+
+    if power_pairs:
+        step = max(1, len(power_pairs) // 300)
+        sampled_pw = power_pairs[::step]
+        if sampled_pw[-1] != power_pairs[-1]:
+            sampled_pw.append(power_pairs[-1])
+        out["power_series"] = [[round(el, 1), int(round(w))] for el, w in sampled_pw if w >= 0]
+
+    # Treadmill sessions have no `tp=sec` rows: rebuild the per-kilometre split
+    # table from the pm2 pace map (its `d` is the cumulative split distance).
+    if not splits and km_paces:
+        t_cursor = 0.0
+        prev_d = 0.0
+        for idx, (d_cum, pace) in enumerate(sorted(km_paces), start=1):
+            d_m = d_cum - prev_d
+            prev_d = d_cum
+            if d_m <= 1:
+                continue
+            seg_s = (d_m / 1000.0) * pace
+            t0, t1 = t_cursor, t_cursor + seg_s
+            hrs = [v for ts, v in hr_pairs if t0 * 1000 + start_ms <= ts <= t1 * 1000 + start_ms]
+            cads = [v for ts, v in sr_pairs if t0 * 1000 + start_ms <= ts <= t1 * 1000 + start_ms]
+            splits.append({
+                "sn": str(idx),
+                "st": str(int(round(seg_s))),
+                "sd": str(int(round(d_m * 100.0))),
+                "sp": str(int(round(pace))),
+                "shr": str(int(round(sum(hrs) / len(hrs)))) if hrs else "-",
+                "sc": str(int(round(sum(cads) / len(cads)))) if cads else "-",
+            })
+            t_cursor = t1
 
     track_gz_b64: str | None = None
     has_gps = 0
@@ -649,8 +770,14 @@ def _parse_workout_track(
             has_gps = 1
             gps_count = len(pts)
 
-    splits_json = json.dumps(splits, ensure_ascii=False) if splits else None
-    return splits_json, cadence_series, rp_count, posture_series, track_gz_b64, has_gps, gps_count
+    out["splits_json"] = json.dumps(splits, ensure_ascii=False) if splits else None
+    out["cadence_series"] = cadence_series
+    out["rp_samples_count"] = rp_count
+    out["posture_series"] = posture_series
+    out["track_gz_b64"] = track_gz_b64
+    out["has_gps"] = has_gps
+    out["gps_point_count"] = gps_count
+    return out
 
 
 def extract_workouts(
@@ -767,9 +894,44 @@ def extract_workouts(
             continue
 
         raw_text = _decode_sequence_text(r["data"])
-        splits_json, cadence_series, rp_count, posture_series, track_gz_b64, has_gps, gps_count = (
-            _parse_workout_track(raw_text, start_ms, include_gps)
-        )
+        track = _parse_workout_track(raw_text, start_ms, include_gps)
+        splits_json = track["splits_json"]
+        cadence_series = track["cadence_series"]
+        rp_count = track["rp_samples_count"]
+        posture_series = track["posture_series"]
+        track_gz_b64 = track["track_gz_b64"]
+        has_gps = track["has_gps"]
+        gps_count = track["gps_point_count"]
+
+        # Device-reported aerobic/anaerobic load and running-ability figures.
+        hr_zone_cfg: list[int] = []
+        hr_zone_sec: list[int] = []
+        try:
+            cfg_raw = json.loads(ext.get("hrZoneConfig") or "[]")
+            if isinstance(cfg_raw, list) and len(cfg_raw) >= 2:
+                hr_zone_cfg = [int(float(x)) for x in cfg_raw]
+        except (TypeError, ValueError):
+            hr_zone_cfg = []
+        for key in ("hrZ1", "hrZ2", "hrZ3", "hrZ4", "hrZ5"):
+            try:
+                hr_zone_sec.append(max(0, int(float(ext.get(key) or 0))))
+            except (TypeError, ValueError):
+                hr_zone_sec.append(0)
+
+        pace_zone_cfg: list[float] = []
+        pace_zone_sec: list[int] = []
+        try:
+            pcfg = json.loads(ext.get("runPaceZoneConfig") or "[]")
+            if isinstance(pcfg, list) and len(pcfg) >= 5:
+                pace_zone_cfg = [float(x) for x in pcfg if float(x) > 60][:5]
+        except (TypeError, ValueError):
+            pace_zone_cfg = []
+        try:
+            pstat = json.loads(ext.get("runPaceZoneStatistics") or "[]")
+            if isinstance(pstat, list):
+                pace_zone_sec = [max(0, int(float(x))) for x in pstat]
+        except (TypeError, ValueError):
+            pace_zone_sec = []
 
         dyn: dict[str, Any] = {}
         if avg_gct_ms is not None:
@@ -808,6 +970,61 @@ def extract_workouts(
             dyn["posture_series"] = posture_series
         if running_index is not None:
             dyn["running_index"] = running_index
+
+        # --- Extended metrics mirrored from the official workout detail screen ----
+        if track["distance_series"]:
+            dyn["distance_series"] = track["distance_series"]
+        if track["power_series"]:
+            dyn["power_series"] = track["power_series"]
+        try:
+            active_raw = _clean_float(ext.get("activeCalorie"), min_v=0.0)
+            if active_raw and active_raw > 0:
+                dyn["active_calories_kcal"] = round(active_raw / 1000.0, 1)
+        except (TypeError, ValueError):
+            pass
+        try:
+            avg_pw = _clean_float(ext.get("avgAnalogPower"), min_v=0.0, max_v=3000.0)
+            if avg_pw and avg_pw > 0:
+                dyn["avg_power_w"] = int(round(avg_pw))
+        except (TypeError, ValueError):
+            pass
+        if len(hr_zone_cfg) >= 2 and any(hr_zone_sec):
+            dyn["hr_zone_cfg"] = hr_zone_cfg
+            dyn["hr_zone_sec"] = hr_zone_sec
+        if len(pace_zone_cfg) >= 4 and any(pace_zone_sec):
+            dyn["pace_zone_cfg"] = [round(v, 1) for v in pace_zone_cfg]
+            dyn["pace_zone_sec"] = pace_zone_sec
+        try:
+            ra = _clean_float(ext.get("runningAbility"), min_v=0.0, max_v=100.0)
+            if ra and ra > 0:
+                dyn["running_ability"] = round(ra, 1)
+        except (TypeError, ValueError):
+            pass
+        try:
+            lpl = int(float(ext.get("loadPeakLevel") or 0))
+            if lpl > 0:
+                dyn["load_peak_level"] = lpl
+        except (TypeError, ValueError):
+            pass
+        for src_key, dst_key, hi in (
+            ("mAvgGroundImpactAcceleration", "avg_impact_g", 30.0),
+            ("mAvgSwingAngle", "avg_swing_angle_deg", 90.0),
+            ("mAverageHangTime", "avg_hang_time_ms", 500.0),
+            ("mGroundHangTimeRate", "hang_time_rate", 100.0),
+        ):
+            try:
+                v = _clean_float(md.get(src_key), min_v=0.0, max_v=hi)
+                if v and v > 0:
+                    dyn[dst_key] = round(v, 2)
+            except (TypeError, ValueError):
+                pass
+        # Stride length and vertical ratio cannot be read from the summary block
+        # on every firmware, so derive them from distance/steps and the rp stream.
+        if dist_m and steps and steps > 0:
+            dyn["stride_cm"] = round(dist_m * 100.0 / steps, 1)
+        vr_vals = [p[6] for p in posture_series if len(p) > 6 and p[6]]
+        if vr_vals:
+            dyn["avg_vertical_ratio"] = round(sum(vr_vals) / len(vr_vals), 1)
 
         row_dict: dict[str, Any] = {
             "start_ms": start_ms,

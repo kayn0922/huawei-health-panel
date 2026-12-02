@@ -2354,6 +2354,53 @@ def _classify_hr_zone(hr_val: float, rhr: float, hrr: float) -> int:
     return 5
 
 
+def _pace_series_from_distance(raw_dist: Any, start_ms: int) -> list[dict[str, Any]]:
+    """Turn the watch's cumulative-distance stream into a smoothed pace curve.
+
+    Works for treadmill / indoor sessions too, where no GPS track exists but the
+    device still logs one distance sample per second.
+    """
+    if not isinstance(raw_dist, list) or len(raw_dist) < 4:
+        return []
+    pts: list[tuple[float, float]] = []
+    for item in raw_dist:
+        if isinstance(item, (list, tuple)) and len(item) >= 2 and item[1] is not None:
+            try:
+                pts.append((float(item[0]), float(item[1])))
+            except (TypeError, ValueError):
+                continue
+    if len(pts) < 4:
+        return []
+    out: list[dict[str, Any]] = []
+    n = len(pts)
+    win = 3
+    for i in range(n):
+        j0, j1 = max(0, i - win), min(n - 1, i + win)
+        dd = pts[j1][1] - pts[j0][1]
+        dt_s = pts[j1][0] - pts[j0][0]
+        if dt_s <= 1.0 or dd < 2.0:
+            continue
+        speed = dd / dt_s
+        if speed <= 0.15:
+            continue
+        pace = 1000.0 / speed
+        if pace > 2400 or pace < 70:
+            continue
+        el = pts[i][0]
+        t_ms = start_ms + int(round(el * 1000))
+        out.append({
+            "elapsed_s": round(el, 1),
+            "time": dt.datetime.fromtimestamp(t_ms / 1000.0, tz=TZ_PLUS8).strftime("%H:%M:%S"),
+            "dist_m": round(pts[i][1], 1),
+            "pace_s_per_km": round(pace, 1),
+            "speed_kmh": round(speed * 3.6, 2),
+        })
+    if len(out) > 400:
+        step = len(out) / 400.0
+        out = [out[min(len(out) - 1, int(round(i * step)))] for i in range(400)]
+    return out
+
+
 def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: int = 400) -> dict[str, Any]:
     """Return complete workout details including splits, HR series/zones, pace-tagged GPS track, and running dynamics."""
     max_points = _clamp(max_points, 20, 1500, 400)
@@ -2415,6 +2462,12 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
         "gps_track": [],
         "hr_series": [],
         "hr_zones": [],
+        "hr_zone_source": "estimated",
+        "pace_series": [],
+        "power_series": [],
+        "power_stats": {},
+        "pace_zones": [],
+        "active_calories_kcal": None,
     }
     start_ms = int(row["start_ms"])
     if row["splits_json"]:
@@ -2422,18 +2475,49 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
             detail["splits"] = json.loads(row["splits_json"])
         except Exception:
             pass
+    official_hr_cfg: list[int] = []
+    official_hr_sec: list[int] = []
+    official_pace_cfg: list[float] = []
+    official_pace_sec: list[int] = []
     if row["running_dynamics_json"]:
         try:
             dyn = json.loads(row["running_dynamics_json"])
             if isinstance(dyn, dict):
                 raw_cad = dyn.pop("cadence_series", None)
                 raw_post = dyn.pop("posture_series", None)
+                raw_dist = dyn.pop("distance_series", None)
+                raw_power = dyn.pop("power_series", None)
+                official_hr_cfg = dyn.pop("hr_zone_cfg", []) or []
+                official_hr_sec = dyn.pop("hr_zone_sec", []) or []
+                official_pace_cfg = dyn.pop("pace_zone_cfg", []) or []
+                official_pace_sec = dyn.pop("pace_zone_sec", []) or []
+                detail["active_calories_kcal"] = dyn.get("active_calories_kcal")
                 detail["running_dynamics"] = dyn
                 tr_meta = {}
                 for k in ("vo2max", "training_load", "aerobic_te", "anaerobic_te", "recovery_time_min", "running_index"):
                     if k in dyn and dyn[k] is not None:
                         tr_meta[k] = dyn[k]
                 detail["training_metrics"] = tr_meta
+                detail["pace_series"] = _pace_series_from_distance(raw_dist, start_ms)
+                if isinstance(raw_power, list) and len(raw_power) > 1:
+                    pw_pts = []
+                    for pt in raw_power:
+                        if not isinstance(pt, (list, tuple)) or len(pt) < 2 or pt[1] is None:
+                            continue
+                        el_s = float(pt[0])
+                        t_ms = start_ms + int(round(el_s * 1000))
+                        pw_pts.append({
+                            "elapsed_s": el_s,
+                            "time": dt.datetime.fromtimestamp(t_ms / 1000.0, tz=TZ_PLUS8).strftime("%H:%M:%S"),
+                            "watts": int(pt[1]),
+                        })
+                    detail["power_series"] = pw_pts
+                    if pw_pts:
+                        vals = [p["watts"] for p in pw_pts]
+                        detail["power_stats"] = {
+                            "avg": int(round(sum(vals) / len(vals))),
+                            "max": int(max(vals)),
+                        }
                 if isinstance(raw_cad, list):
                     for pt in raw_cad:
                         if isinstance(pt, (list, tuple)) and len(pt) >= 2 and pt[1] is not None:
@@ -2458,6 +2542,11 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
                                 "gtb_left": gtb_l,
                                 "gtb_right": gtb_r,
                                 "vo_cm": round(float(pt[3]), 2) if pt[3] is not None else None,
+                                "impact_g": round(float(pt[4]), 2) if len(pt) > 4 and pt[4] is not None else None,
+                                "swing_deg": round(float(pt[5]), 1) if len(pt) > 5 and pt[5] is not None else None,
+                                "vertical_ratio": round(float(pt[6]), 2) if len(pt) > 6 and pt[6] is not None else None,
+                                "stride_cm": round(float(pt[7]), 1) if len(pt) > 7 and pt[7] is not None else None,
+                                "hang_time_ms": round(float(pt[8]), 1) if len(pt) > 8 and pt[8] is not None else None,
                             })
         except Exception:
             pass
@@ -2545,7 +2634,8 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
             for i in sampled_idxs
         ]
 
-    # Build workout-wide HR series & Apple Watch 5-zone Karvonen distribution
+    # Build workout-wide HR series & 5-zone distribution. The watch configures the
+    # zones itself (hrZoneConfig + hrZ1..5); fall back to Karvonen only when absent.
     hr_samples = track_hrs if len(track_hrs) >= 5 else (vp_hr if vp_hr else track_hrs)
     if hr_samples:
         rhr = float(rhr_row["rhr"]) if rhr_row and rhr_row["rhr"] else 62.0
@@ -2563,13 +2653,33 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
             z_sec[_classify_hr_zone(hr_v, rhr, hrr)] += dt_s
 
         tot_z_s = max(sum(z_sec.values()), 1.0)
-        zone_defs = [
-            (1, "热身恢复", f"<{round(rhr + 0.59 * hrr)}", "#5AC8FA"),
-            (2, "燃脂耐力", f"{round(rhr + 0.59 * hrr)}–{round(rhr + 0.69 * hrr - 1)}", "#30D158"),
-            (3, "有氧提升", f"{round(rhr + 0.69 * hrr)}–{round(rhr + 0.79 * hrr - 1)}", "#FFD60A"),
-            (4, "无氧阈值", f"{round(rhr + 0.79 * hrr)}–{round(rhr + 0.89 * hrr - 1)}", "#FF9F0A"),
-            (5, "极限冲刺", f"≥{round(rhr + 0.89 * hrr)}", "#FF375F"),
-        ]
+        zone_names = ["热身恢复", "燃脂耐力", "有氧提升", "无氧阈值", "极限冲刺"]
+        zone_colors = ["#5AC8FA", "#30D158", "#FFD60A", "#FF9F0A", "#FF375F"]
+        zone_defs: list[tuple[int, str, str, str]] = []
+        if len(official_hr_cfg) >= 6 and any(official_hr_sec):
+            # Official device zones: six ascending boundaries define five bands.
+            cfg = sorted(int(v) for v in official_hr_cfg[:6])
+            tot_official = max(sum(official_hr_sec[:5]), 1)
+            detail["hr_zone_source"] = "device"
+            for idx, name in enumerate(zone_names):
+                lo = cfg[idx]
+                hi = cfg[idx + 1]
+                if idx == 4:
+                    rng = f"≥{lo}"
+                else:
+                    rng = f"{lo}–{hi - 1}"
+                zsec = official_hr_sec[idx] if idx < len(official_hr_sec) else 0
+                zone_defs.append((idx + 1, name, rng, zone_colors[idx]))
+                z_sec[idx + 1] = float(zsec)
+            tot_z_s = float(tot_official)
+        else:
+            zone_defs = [
+                (1, zone_names[0], f"<{round(rhr + 0.59 * hrr)}", zone_colors[0]),
+                (2, zone_names[1], f"{round(rhr + 0.59 * hrr)}–{round(rhr + 0.69 * hrr - 1)}", zone_colors[1]),
+                (3, zone_names[2], f"{round(rhr + 0.69 * hrr)}–{round(rhr + 0.79 * hrr - 1)}", zone_colors[2]),
+                (4, zone_names[3], f"{round(rhr + 0.79 * hrr)}–{round(rhr + 0.89 * hrr - 1)}", zone_colors[3]),
+                (5, zone_names[4], f"≥{round(rhr + 0.89 * hrr)}", zone_colors[4]),
+            ]
         detail["hr_zones"] = [
             {
                 "zone": z_id,
@@ -2596,6 +2706,59 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
             }
             for i in h_idxs
         ]
+
+    # Pace-zone distribution, bucketed with the watch's own zone boundaries
+    # (runPaceZoneConfig: five paces from slow to fast). Splits carry a duration
+    # per kilometre, so the buckets always add up to the moving time we can see.
+    pace_bounds = sorted({round(float(v)) for v in official_pace_cfg if float(v) > 60}, reverse=True)[:5]
+    if pace_bounds:
+        def _p(v: float) -> str:
+            m, s = divmod(int(round(v)), 60)
+            return f"{m}'{s:02d}\""
+
+        zone_names = ["轻松热身", "有氧耐力", "马拉松配速", "乳酸阈值", "无氧冲刺"]
+        zone_colors = ["#5AC8FA", "#30DF5C", "#FFD60A", "#FF9F0A", "#FF375F"]
+        ranges = [f"≥{_p(pace_bounds[0])}"]
+        for i in range(len(pace_bounds) - 1):
+            ranges.append(f"{_p(pace_bounds[i + 1])}–{_p(pace_bounds[i])}")
+        if len(ranges) >= 5:
+            ranges[4] = f"<{_p(pace_bounds[3])}"
+        while len(ranges) < 5:
+            ranges.append("-")
+        ranges = ranges[:5]
+
+        def _zone_idx(pace_v: float) -> int:
+            # bounds are descending (slow -> fast); zone 0 is the slowest band
+            return min(sum(1 for b in pace_bounds if pace_v < b), 4)
+
+        dur_by_zone = [0.0] * 5
+        for s in detail["splits"]:
+            try:
+                pace_v = float(s.get("sp") or 0)
+                dur = float(s.get("st") or 0)
+            except (TypeError, ValueError):
+                continue
+            if pace_v > 0 and dur > 0:
+                dur_by_zone[_zone_idx(pace_v)] += dur
+        if not any(dur_by_zone) and detail["pace_series"]:
+            ser = detail["pace_series"]
+            for i, pt in enumerate(ser):
+                dt_s = (ser[i + 1]["elapsed_s"] - pt["elapsed_s"]) if i < len(ser) - 1 else 5.0
+                if dt_s > 0 and pt.get("pace_s_per_km"):
+                    dur_by_zone[_zone_idx(float(pt["pace_s_per_km"]))] += dt_s
+        total_zone = sum(dur_by_zone)
+        if total_zone > 0:
+            detail["pace_zones"] = [
+                {
+                    "zone": i + 1,
+                    "name": zone_names[i],
+                    "range_pace": ranges[i],
+                    "duration_s": round(dur_by_zone[i]),
+                    "pct": round(dur_by_zone[i] / total_zone * 100.0, 1),
+                    "color": zone_colors[i],
+                }
+                for i in range(5)
+            ]
 
     recovery_points = [(int(r["ts_ms"]), float(r["value"])) for r in recovery]
     recovery_points.extend((t, v) for t, v in hr_samples if abs(t - end_ms) <= 15000)
