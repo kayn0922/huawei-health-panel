@@ -17,7 +17,7 @@ PROJECTS = {
 }
 
 
-METRICS = (*PROJECTS.values(), "research_sleep", "research_vascular", "research_plateau", "research_pressure")
+METRICS = (*PROJECTS.values(), "research_sleep", "research_vascular", "research_plateau", "research_pressure", "research_liver")
 
 
 def _open(path):
@@ -266,7 +266,7 @@ def get_research(database, metric, section=None, offset=0):
         ordered = sorted(records, key=lambda row: row.get("time", 0), reverse=True)
         return {"records": ordered[offset:offset + 30], "total": len(ordered)}
     for key, value in list(data.items()):
-        if isinstance(value, list) and key not in ("samples", "detections", "reports"):
+        if isinstance(value, list) and key not in ("samples", "detections", "reports", "details", "history"):
             data.setdefault("sections", {})[key] = len(value)
             del data[key]
     return {"metric": metric, **data}

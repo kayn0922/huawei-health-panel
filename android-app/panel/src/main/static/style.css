@@ -6287,3 +6287,34 @@ dialog.body-detail-sheet.is-closing .body-sheet-surface { animation: bodySheetOu
 .body-ref-strip-status b.is-very { color: #FF3B30; }
 .body-ref-strip-range { color: var(--text-2); }
 .body-record-value .body-ref-pill { margin-left: 6px; }
+
+/* Official body-type matrix / body-shape illustration */
+.body-class-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.body-class-card { padding: 12px 10px 10px; min-width: 0; }
+.body-class-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text-1); display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
+.body-class-title span { color: var(--apple-blue); font-weight: 700; font-size: 12px; }
+.body-type-chart { display: flex; align-items: stretch; gap: 4px; justify-content: center; }
+.body-type-y { display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 9px; line-height: 1.25; color: var(--text-3); }
+.body-type-y b { color: #FF9500; }
+.body-type-grid { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); gap: 4px 2px; }
+.body-type-cell { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 0; border-radius: 8px; background: var(--surface-2); }
+.body-type-cell.is-active { background: color-mix(in srgb, var(--apple-blue) 14%, transparent); outline: 1px solid color-mix(in srgb, var(--apple-blue) 35%, transparent); }
+.body-type-cell small { font-size: 8px; line-height: 1.15; color: var(--text-2); text-align: center; white-space: nowrap; }
+.body-type-cell.is-active small { color: var(--apple-blue); font-weight: 700; }
+.body-type-x { display: flex; align-items: center; gap: 5px; margin: 6px 0 2px; font-size: 9px; color: var(--text-3); }
+.body-type-x i { flex: 1; height: 5px; border-radius: 3px; background: linear-gradient(90deg, #4A9BF5, #34C759, #EAB620, #FF3B30); }
+.body-shape-row { display: flex; justify-content: space-around; align-items: flex-end; min-height: 108px; }
+.body-shape-item { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 6px; border-radius: 10px; }
+.body-shape-item.is-active { background: color-mix(in srgb, var(--apple-blue) 12%, transparent); }
+.body-shape-item svg { width: 40px; height: 68px; }
+.body-shape-item small { font-size: 10px; color: var(--text-2); }
+.body-shape-item.is-active small { color: var(--apple-blue); font-weight: 700; }
+.body-class-card .card-note { margin: 7px 2px 0; font-size: 10px; line-height: 1.45; }
+
+/* Liver fat research */
+.liver-risk-card .scrub-main-row { align-items: baseline; }
+.liver-risk-bar { position: relative; height: 8px; margin: 12px 0 5px; border-radius: 5px; background: linear-gradient(90deg, #34C759 0 39%, #FF9500 39% 69%, #FF3B30 69% 100%); }
+.liver-pointer { position: absolute; top: -5px; width: 3px; height: 18px; margin-left: -1.5px; border-radius: 2px; background: var(--text-1); box-shadow: 0 0 0 2px var(--surface-solid); }
+.liver-risk-legend { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-3); }
+.liver-stat-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--text-2); }
+.liver-stat-row strong { font-size: 14px; color: var(--apple-orange); }

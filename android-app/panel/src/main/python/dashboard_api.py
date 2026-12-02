@@ -3184,6 +3184,21 @@ def get_body_measurements(
                     "parts": have,
                 }
 
+        # The front-end draws the official body-type matrix / body-shape figure.
+        # Expose the raw scale code next to the display label so it can highlight
+        # the correct cell without guessing from the text.
+        class_labels = _body_classification(latest)
+        classification: dict[str, dict[str, Any]] = {}
+        for col, key in (("body_type_code", "body_type"), ("body_shape_code", "body_shape")):
+            code = latest.get(col)
+            if code is None:
+                continue
+            try:
+                number = int(float(code))
+            except (TypeError, ValueError):
+                continue
+            classification[key] = {"code": number, "label": class_labels.get(key, "")}
+
         return {
             "empty": False,
             "total": len(window_rows),
@@ -3204,6 +3219,7 @@ def get_body_measurements(
             "segment_series": segment_series,
             "records": records,
             "composition": composition,
+            "classification": classification,
             "band_bmr": band_bmr,
             "band_bmr_latest": band_bmr_latest,
             "band_bmr_avg": band_bmr_avg,

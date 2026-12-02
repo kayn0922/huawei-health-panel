@@ -2720,9 +2720,14 @@
     research_plateau: { title: "高原血氧研究", trend: "血氧饱和度", unit: "%", color: "var(--apple-indigo)" },
     research_pressure: { title: "血压相关研究", trend: "收缩压", unit: "mmHg", color: "var(--apple-red)" },
     research_sleep: { title: "睡眠呼吸暂停研究", trend: "整夜平均血氧", unit: "%", color: "var(--apple-indigo)" },
+    research_liver: { title: "肝脏脂肪研究", trend: "肝脏脂肪等级", unit: "级", color: "var(--apple-orange)" },
   };
 
   document.querySelectorAll("[data-research-icon]").forEach(icon => {
+    if (icon.dataset.researchIcon === "liver") {
+      icon.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4.6 10.6C6.2 6.7 11.1 4.7 16 5.1c2.8.2 4.3 2.1 4 4.8-.3 3.4-3.2 6.6-7.6 7.6-3.6.8-6.6-.5-7.7-3.1-.5-1.1-.4-2.4-.1-3.8Z"/><path d="M11.4 5.4c.6 2.7 0 4.9-1.7 6.9-1 1.2-1.5 2.5-1.2 3.9" fill="none" stroke="white" stroke-width="1.1" opacity=".75" stroke-linecap="round"/></svg>';
+      return;
+    }
     icon.innerHTML = icon.dataset.researchIcon === "vascular"
       ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 19V6m0 8c7 0 8-8 14-8M5 17c6 0 8 2 14 2"/><circle cx="19" cy="6" r="1"/><circle cx="19" cy="19" r="1"/></svg>'
       : appleCategoryIconSvg(icon.dataset.researchIcon);
@@ -3638,6 +3643,66 @@
       load(0);
     }
     ResearchUI.openDetails(dialog,trigger,render);
+  }
+
+  function liverRisk(value) {
+    const v = Number(value);
+    if (!Number.isFinite(v)) return { label: "—", color: "var(--text-2)" };
+    if (v < 4) return { label: "低风险", color: "var(--apple-green)" };
+    if (v < 7) return { label: "中风险", color: "var(--apple-orange)" };
+    return { label: "高风险", color: "var(--apple-red)" };
+  }
+
+  function renderLiverResearchDetail(body, data) {
+    body.dataset.mountedMetric = data.metric;
+    const samples = (data.samples || []).filter(row => Number.isFinite(Number(row.value)));
+    const details = (data.details || []).filter(row => Number.isFinite(Number(row.value)));
+    const points = samples.slice(-120);
+    const latest = points.at(-1);
+    const latestRisk = liverRisk(latest?.value);
+    const dateLabel = time => new Date(time).toLocaleString("zh-CN", { hour12: false });
+    const shortDate = time => new Date(time).toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
+    const y = value => 95 - 8 * Math.max(0, Math.min(10, Number(value)));
+    const plot = points.map((row, index) => [
+      10 + 300 * index / Math.max(points.length - 1, 1), y(row.value),
+    ]);
+    const paths = plot.map(([x, py]) => x.toFixed(1) + "," + py.toFixed(1)).join(" ");
+    const recent = samples.filter(row => row.time > Date.now() - 90 * 86400000);
+    const levels = recent.map(row => Number(row.value));
+    const low = levels.length ? Math.min(...levels) : null;
+    const high = levels.length ? Math.max(...levels) : null;
+    const measureCount = recent.reduce((sum, row) => sum + (Number(row.count) || 0), 0);
+    const rows = details.slice(-12).reverse().map(row => `
+      <div class="kv-row"><span class="kv-k">${escapeHtml(dateLabel(row.time))}</span><span class="kv-v">
+        ${fmtNum(row.value, 1)} 级 <span style="color:${liverRisk(row.value).color}">${liverRisk(row.value).label}</span>
+        ${Number.isFinite(Number(row.bmi)) ? ` · BMI ${fmtNum(row.bmi, 1)}` : ""}
+        ${Number.isFinite(Number(row.body_fat_rate)) ? ` · 体脂 ${fmtNum(row.body_fat_rate, 1)}%` : ""}
+        ${Number.isFinite(Number(row.visceral_fat)) ? ` · 内脏脂肪 ${fmtNum(row.visceral_fat, 0)}` : ""}
+      </span></div>`).join("");
+    body.innerHTML = `
+      <div class="section-head"><h2>最新评估</h2></div>
+      <div class="card apple-chart-card liver-risk-card">
+        ${latest ? `<div class="scrub-main-row"><strong class="scrub-value" style="color:${latestRisk.color}">${fmtNum(latest.value, 1)}</strong><span class="scrub-unit">级 · ${latestRisk.label}</span></div>
+        <p class="card-note">${escapeHtml(dateLabel(latest.time))}${Number(latest.count) > 0 ? ` · 当日 ${fmtNum(latest.count, 0)} 次测量` : ""}</p>
+        <div class="liver-risk-bar"><span class="liver-pointer" style="left:${Math.max(1, Math.min(99, Number(latest.value) * 10))}%"></span></div>
+        <div class="liver-risk-legend"><span>低风险 0–3.9</span><span>中风险 4–6.9</span><span>高风险 7–10</span></div>`
+        : '<p class="card-note">暂无肝脏脂肪评估结果</p>'}
+      </div>
+      <div class="section-head"><h2>肝脏脂肪等级趋势</h2></div>
+      <div class="card apple-chart-card">
+        ${latest ? `<svg class="apple-svg-chart" viewBox="0 0 320 105" role="img" aria-label="肝脏脂肪等级趋势">
+          <rect x="10" y="63.8" width="300" height="31.2" fill="var(--apple-green)" opacity=".10"/>
+          <rect x="10" y="39.8" width="300" height="24" fill="var(--apple-orange)" opacity=".13"/>
+          <rect x="10" y="15" width="300" height="24.8" fill="var(--apple-red)" opacity=".10"/>
+          <path d="M10 15H310 M10 39.8H310 M10 63.8H310 M10 95H310" fill="none" stroke="var(--border)"/>
+          <polyline points="${paths}" fill="none" stroke="${latestRisk.color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          ${plot.map(([px, py], index) => `<circle cx="${px}" cy="${py}" r="2.2" fill="${liverRisk(points[index].value).color}"/>`).join("")}
+        </svg>` : '<p class="card-note">暂无趋势数据</p>'}
+        ${levels.length ? `<div class="liver-stat-row"><span>近 3 个月</span><strong>${low === high ? fmtNum(low, 1) : `${fmtNum(low, 1)} – ${fmtNum(high, 1)}`} 级</strong><span>共 ${fmtNum(measureCount, 0)} 次测量</span></div>` : ""}
+      </div>
+      ${rows ? `<div class="section-head"><h2>测量明细</h2><span>最近 12 次</span></div><div class="card"><div class="kv-list">${rows}</div></div>` : ""}
+      <p class="card-note">数据来自华为创新研究「肝脏脂肪研究」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。本研究提供的测量数据和结果仅供参考，不作为医疗诊断依据。</p>
+    `;
   }
 
   function renderResearchDetail(body, data) {
@@ -6981,6 +7046,7 @@
       <div class="body-metric-grid">${cardGrid || '<div class="card-note">暂无指标</div>'}</div>
       ${data.composition ? `<div class="section-head"><h2>人体成分</h2><span>占体重比例</span></div>
       <div class="card apple-chart-card body-comp-card">${bodyCompositionHtml(data.composition)}</div>` : ""}
+      ${bodyClassificationHtml(data.classification)}
       <div class="section-head"><h2>${segMode === "fat" ? "脂肪分布" : "骨骼肌分布"}</h2><span>点击部位看趋势</span></div>
       <div class="card apple-chart-card body-silhouette-card" data-body-silhouette>${bodySilhouetteHtml(data.segments, segMode)}</div>
       <div class="section-head"><h2>最近称量</h2><span>点击查看每次详情</span></div>
@@ -7080,6 +7146,56 @@
   // 人体成分 donut — the four masses the scale reports, in the same order the
   // official app lists them (水分 → 蛋白质 → 脂肪量 → 骨盐量). They add up to the
   // measured weight, so the ring doubles as a sanity check on the import.
+  // Official illustrations from the Huawei Health body-data screens: the 3x3
+  // body-type matrix (fat level x skeletal muscle) and the body-shape figure.
+  // Highlight is driven by the scale's own classification code from the API.
+  function bodyClassificationHtml(classification) {
+    const cls = classification || {};
+    const typeLabel = cls.body_type?.label || "";
+    const shapeLabel = cls.body_shape?.label || "";
+    const person = (active, wide) => `<svg viewBox="0 0 24 32" aria-hidden="true" style="width:22px;height:29px"><circle cx="12" cy="5.2" r="3" fill="${active ? "var(--apple-blue)" : "#B9BEC7"}"/><path d="M12 9.2c-3.2 0-${wide ? "6.4" : "5"} 1.6${wide ? "-6.4" : "-5"} 4.2l${wide ? "-1.2" : "-0.7"} 12.4h15.2l${wide ? "-1.2" : "-0.7"}-12.4c0-2.6-1.8-4.2-5-4.2Z" fill="${active ? "var(--apple-blue)" : "#B9BEC7"}"/></svg>`;
+    const cells = [
+      ["隐性肥胖型", 0, 0, true], ["肥胖型", 1, 0, true], ["偏肌肉型", 2, 0, false],
+      ["运动不足型", 0, 1, false], ["标准型", 1, 1, false], ["标准肌肉型", 2, 1, false],
+      ["偏瘦型", 0, 2, false], ["偏瘦肌肉型", 1, 2, false], ["肌肉发达型", 2, 2, false],
+    ];
+    const grid = cells.map(([label, col, row, wide]) => {
+      const active = label === typeLabel;
+      return `<span class="body-type-cell${active ? " is-active" : ""}" title="${escapeHtml(label)}">
+        ${person(active, wide)}<small>${escapeHtml(label)}</small></span>`;
+    }).join("");
+    const figure = (label, area) => {
+      const active = label === shapeLabel;
+      const color = active ? "var(--apple-blue)" : "#B9BEC7";
+      return `<span class="body-shape-item${active ? " is-active" : ""}">
+        <svg viewBox="0 0 44 76" aria-hidden="true">
+          <circle cx="22" cy="8" r="5.4" fill="${color}"/>
+          <path d="M15.5 14.5h13l2.5 6-1.5 18H14.5L13 20.5Z" fill="${color}" opacity=".9"/>
+          ${area === "belly" ? `<ellipse cx="22" cy="31" rx="9" ry="7.5" fill="${color}"/>` : ""}
+          <path d="M15 38h6l-1.4 27h-4.2l-1.9-23Zm8 0h6l1.5 23h-4.2Z" fill="${color}" opacity=".92"/>
+          ${area === "hips" ? `<path d="M12.5 38h19l2 12h-23Z" fill="${color}" opacity=".9"/>` : ""}
+        </svg><small>${escapeHtml(label)}</small></span>`;
+    };
+    return `<div class="section-head"><h2>身体类型与身体形态</h2><span>官方图示</span></div>
+    <div class="body-class-grid">
+      <div class="card apple-chart-card body-class-card">
+        <h3 class="body-class-title">身体类型 <span>${escapeHtml(typeLabel || "—")}</span></h3>
+        <div class="body-type-chart">
+          <span class="body-type-y">脂<br>肪<br>率<br><b>高</b></span>
+          <div class="body-type-grid">${grid}</div>
+          <span class="body-type-y">低</span>
+        </div>
+        <div class="body-type-x"><span>骨骼肌量 低</span><i></i><span>高</span></div>
+        <p class="card-note">按脂肪率与骨骼肌量划分的九种体型，蓝色为当前类型。</p>
+      </div>
+      <div class="card apple-chart-card body-class-card">
+        <h3 class="body-class-title">身体形态 <span>${escapeHtml(shapeLabel || "—")}</span></h3>
+        <div class="body-shape-row">${figure("匀称型", "even")}${figure("苹果型", "belly")}${figure("梨型", "hips")}</div>
+        <p class="card-note">脂肪分布均匀为匀称型，腹部堆积为苹果型，大腿堆积为梨型。</p>
+      </div>
+    </div>`;
+  }
+
   function bodyCompositionHtml(composition) {
     const parts = composition?.parts || [];
     if (!parts.length) return "";
@@ -8175,6 +8291,11 @@
     }
     if (data?.metric === "research_vascular") {
       renderVascularOverview(body, data);
+      return;
+    }
+    if (data?.metric === "research_liver") {
+      renderLiverResearchDetail(body, data);
+      appendResearchSections(body, data);
       return;
     }
     if (RESEARCH_PANELS[data?.metric]) {
