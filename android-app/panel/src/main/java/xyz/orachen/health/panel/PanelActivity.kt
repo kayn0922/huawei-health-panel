@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.BitmapFactory
 import android.graphics.Paint
@@ -440,6 +441,13 @@ class PanelActivity : ComponentActivity() {
                     else -> PanelSyncManager.SyncTrigger.MANUAL
                 }
                 PanelSyncManager.startSync(applicationContext, forceRecoverKey = forceKey, trigger = trigger)
+            }
+            "/api/v1/local/appearance" -> {
+                // WebView 的 prefers-color-scheme 来自创建时的 Configuration，本机切换系统
+                // 深浅色后并不会刷新，所以由原生把真实的系统外观告诉页面，自动模式据此解析。
+                val systemDark = (resources.configuration.uiMode and
+                    Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                return response(200, "application/json", """{"system_dark":$systemDark}""")
             }
             "/api/v1/local/theme" -> {
                 val mode = if (uri.getQueryParameter("mode") == "dark") "dark" else "light"

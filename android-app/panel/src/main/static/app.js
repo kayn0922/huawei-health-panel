@@ -447,7 +447,12 @@
     return getTheme();
   }
 
+  // WebView 的 prefers-color-scheme 可能停在被创建时的值（这台机器切系统深色后
+  // 页面仍报浅色），所以以原生 /api/v1/local/appearance 为准，matchMedia 只作回退。
+  let systemDarkHint = null;
+
   function systemPrefersDark() {
+    if (typeof systemDarkHint === "boolean") return systemDarkHint;
     try {
       return Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
     } catch (_) {
@@ -458,6 +463,16 @@
   function resolveTheme(mode) {
     if (mode === "auto") return systemPrefersDark() ? "dark" : "light";
     return mode === "dark" ? "dark" : "light";
+  }
+
+  async function refreshSystemAppearance() {
+    try {
+      const data = await apiJson("/api/v1/local/appearance");
+      if (typeof data?.system_dark === "boolean") systemDarkHint = data.system_dark;
+    } catch (_) {
+      return; // 老版本原生壳没有该接口时继续用 matchMedia
+    }
+    if (getThemeMode() === "auto" && resolveTheme("auto") !== getTheme()) applyTheme("auto");
   }
 
   function getThemePalette() {
@@ -567,6 +582,8 @@
       renderWorkoutDetailCards(workoutDetailCache, true);
     }
     scheduleHiddenDomPrewarm();
+    // 刚切到"自动"时先向原生要一次真实系统外观，避免最长等 15 秒轮询。
+    if (pref === "auto") refreshSystemAppearance();
   }
 
   function applyThemeLabels(pref, theme) {
@@ -598,15 +615,23 @@
     btn.addEventListener("click", () => applyTheme(btn.dataset.themeVal));
   });
 
-  // 自动模式跟随系统外观：系统切换深/浅色时无需重启应用。
+  // 自动模式跟随系统外观：开屏、回到前台、以及常驻轮询都会重新读取系统状态，
+  // 因为部分机型在切换系统深浅色时不会给 WebView 推送 prefers-color-scheme 变化。
   (function watchSystemTheme() {
-    if (!window.matchMedia) return;
-    const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => {
-      if (getThemeMode() === "auto") applyTheme("auto");
-    };
-    if (typeof query.addEventListener === "function") query.addEventListener("change", onChange);
-    else if (typeof query.addListener === "function") query.addListener(onChange);
+    if (window.matchMedia) {
+      const query = window.matchMedia("(prefers-color-scheme: dark)");
+      const onChange = (event) => {
+        systemDarkHint = Boolean(event.matches);
+        if (getThemeMode() === "auto") applyTheme("auto");
+      };
+      if (typeof query.addEventListener === "function") query.addEventListener("change", onChange);
+      else if (typeof query.addListener === "function") query.addListener(onChange);
+    }
+    const tick = () => { if (getThemeMode() === "auto") refreshSystemAppearance(); };
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+    window.addEventListener("focus", tick);
+    setTimeout(tick, 600);
+    setInterval(tick, 15000);
   })();
 
   // -----------------------------------------------------------------------
