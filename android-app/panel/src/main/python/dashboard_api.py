@@ -2688,6 +2688,17 @@ METRIC_TITLES = {
 # Data comes from body_measurements, one row per weigh-in. All metric fields are
 # optional: not every scale records body-fat / impedance on every measurement.
 # ---------------------------------------------------------------------------
+# Body-type / body-shape classification codes written by the scale (type_ids 2054
+# and 2075). Only the codes actually seen in this user's own database are labelled;
+# anything else falls back to "类型N" rather than inventing a meaning.
+# Verified against the official 2026-12-01 readout: 2054=1 -> 标准型, 2075=2 -> 匀称型.
+BODY_TYPE_LABELS: dict[int, str] = {
+    1: "标准型",
+}
+BODY_SHAPE_LABELS: dict[int, str] = {
+    2: "匀称型",
+}
+
 BODY_METRIC_FIELDS: tuple[tuple[str, str, str, int], ...] = (
     # (column, label, unit, round_digits)
     ("weight_kg", "体重", "kg", 2),
@@ -2723,7 +2734,7 @@ BODY_CARD_FIELDS: tuple[str, ...] = (
     "basal_metabolism_kcal", "moisture_rate", "bone_salt_kg",
     "protein_rate", "fat_free_mass_kg", "body_age",
     "heart_rate_bpm", "muscle_mass_kg", "body_fat_mass_kg",
-    "moisture_kg", "height_cm", "impedance_ohm",
+    "moisture_kg", "impedance_ohm",
 )
 
 
@@ -2765,6 +2776,24 @@ def _enrich_body_row(row: dict[str, Any]) -> dict[str, Any]:
 
 # Numeric columns carried on every weigh-in record. Cards/trends use the subset
 # above; record details expose everything the scale actually wrote.
+def _body_classification(row: dict[str, Any]) -> dict[str, str]:
+    """Turn the scale's raw type/shape codes into a display label."""
+    out: dict[str, str] = {}
+    for col, key, labels, fallback in (
+        ("body_type_code", "body_type", BODY_TYPE_LABELS, "类型"),
+        ("body_shape_code", "body_shape", BODY_SHAPE_LABELS, "形态"),
+    ):
+        code = row.get(col)
+        if code is None:
+            continue
+        try:
+            n = int(float(code))
+        except (TypeError, ValueError):
+            continue
+        out[key] = labels.get(n, f"{fallback}{n}")
+    return out
+
+
 BODY_RECORD_FIELDS: tuple[tuple[str, int], ...] = (
     *( (col, digits) for col, _label, _unit, digits in BODY_METRIC_FIELDS ),
     ("body_fat_mass_kg", 2),
@@ -2806,6 +2835,7 @@ def _body_record(row: dict[str, Any]) -> dict[str, Any]:
             rec[fcol] = round(float(row[fcol]), 2)
     extra = row.get("extra_json")
     rec["extra"] = json.loads(extra) if extra else None
+    rec.update(_body_classification(row))
     return rec
 
 
@@ -2952,6 +2982,43 @@ def get_body_measurements(
                     "value": latest[col], "date": latest_date.get(col),
                 })
 
+        # Text cards: body type / shape are classification codes, not numbers.
+        # Put them right after 推测腰臀比 / 基础代谢 to mirror the official grid.
+        for class_row in reversed(window_rows):
+            labels = _body_classification(class_row)
+            if labels:
+                for key, label in (("body_type", "身体类型"), ("body_shape", "身体形态")):
+                    if key in labels:
+                        cards.append({
+                            "key": key, "label": label, "unit": "", "text": True,
+                            "value": labels[key], "date": class_row["date"],
+                        })
+                break
+
+        # Cross-source basal metabolism: the band writes a daily BMR (~2040 kcal)
+        # while the scale writes a BIA estimate (~1720 kcal). They are different
+        # definitions, so keep the scale as the card value and expose the band
+        # series alongside it for comparison instead of averaging them.
+        band_bmr: list[dict[str, Any]] = []
+        band_bmr_latest: float | None = None
+        band_bmr_avg: float | None = None
+        try:
+            band_rows = con.execute(
+                "SELECT date, basal_metabolism_kcal FROM daily_summary "
+                "WHERE date BETWEEN ? AND ? AND basal_metabolism_kcal IS NOT NULL "
+                "ORDER BY date ASC;", (window_start.isoformat(), window_end.isoformat())
+            ).fetchall()
+            band_bmr = [
+                {"date": r["date"], "value": round(float(r["basal_metabolism_kcal"]), 0)}
+                for r in band_rows
+            ]
+            if band_bmr:
+                band_bmr_latest = band_bmr[-1]["value"]
+                band_bmr_avg = round(
+                    sum(p["value"] for p in band_bmr) / len(band_bmr), 0)
+        except Exception:
+            pass  # older databases may not have daily_summary yet
+
         window_records = list(reversed(window_rows[-60:]))
         records = [_body_record(r) for r in window_records]
         latest_record = _body_record(window_rows[-1]) if window_rows else None
@@ -3039,6 +3106,9 @@ def get_body_measurements(
             "segment_series": segment_series,
             "records": records,
             "composition": composition,
+            "band_bmr": band_bmr,
+            "band_bmr_latest": band_bmr_latest,
+            "band_bmr_avg": band_bmr_avg,
         }
     finally:
         con.close()

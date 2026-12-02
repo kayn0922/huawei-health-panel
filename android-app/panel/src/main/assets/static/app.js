@@ -6386,6 +6386,8 @@
     asmi: { label: "四肢骨骼肌指数", unit: "kg/m²", digits: 1, tone: "green" },
     waist_hip_ratio: { label: "推测腰臀比", unit: "", digits: 3, tone: "warm" },
     basal_metabolism_kcal: { label: "基础代谢率", unit: "kcal", digits: 0, tone: "orange" },
+    body_type: { label: "身体类型", unit: "", digits: null, tone: "green", text: true },
+    body_shape: { label: "身体形态", unit: "", digits: null, tone: "teal", text: true },
     moisture_rate: { label: "水分率", unit: "%", digits: 1, tone: "blue" },
     bone_salt_kg: { label: "骨盐量", unit: "kg", digits: 2, tone: "indigo" },
     protein_rate: { label: "蛋白质率", unit: "%", digits: 1, tone: "purple" },
@@ -6401,11 +6403,19 @@
     impedance_ohm: { label: "阻抗", unit: "Ω", digits: 1, tone: "indigo" },
     body_score: { label: "身体得分", unit: "分", digits: 0, tone: "green" },
   };
-  const BODY_METRIC_ORDER = Object.keys(BODY_METRIC_STYLES);
+  const BODY_METRIC_ORDER = [
+    "bmi", "body_fat_rate", "skeletal_muscle_mass_kg",
+    "visceral_fat_level", "asmi", "waist_hip_ratio",
+    "basal_metabolism_kcal", "body_type", "body_shape",
+    "moisture_rate", "bone_salt_kg", "protein_rate",
+    "fat_free_mass_kg", "body_age", "heart_rate_bpm",
+    "muscle_mass_kg", "body_fat_mass_kg", "moisture_kg",
+    "protein_mass_kg", "weight_kg", "height_cm", "impedance_ohm", "body_score",
+  ];
   const BODY_DETAIL_GROUPS = [
     { title: "身体测量", keys: ["weight_kg", "height_cm", "bmi", "body_fat_rate", "body_fat_mass_kg", "muscle_mass_kg", "skeletal_muscle_mass_kg"] },
     { title: "成分与代谢", keys: ["fat_free_mass_kg", "moisture_rate", "moisture_kg", "protein_rate", "protein_mass_kg", "bone_salt_kg", "basal_metabolism_kcal"] },
-    { title: "身体评估", keys: ["asmi", "waist_hip_ratio", "visceral_fat_level", "body_score", "body_age", "heart_rate_bpm", "impedance_ohm"] },
+    { title: "身体评估", keys: ["asmi", "waist_hip_ratio", "visceral_fat_level", "body_type", "body_shape", "body_score", "body_age", "heart_rate_bpm", "impedance_ohm"] },
   ];
   // 日/周/月/6个月/年 on the body page map to a real window length, matching the
   // 5-way scope segment used by every other metric screen.
@@ -6421,7 +6431,8 @@
       key,
       label: card?.label || base.label,
       unit: base.unit || card?.unit || "",
-      digits: Number.isInteger(base.digits) ? base.digits : 1,
+      digits: Number.isInteger(base.digits) ? base.digits : (base.text ? 0 : 1),
+      text: Boolean(base.text),
       tone: base.tone || "primary",
     };
   }
@@ -6493,6 +6504,45 @@
     return `<div class="body-segment-grid">${entries.map(([code, value]) => `
       <div class="body-segment-item"><span>${escapeHtml(code)}</span><strong>${fmtNum(value, 1)}<small>Ω</small></strong></div>
     `).join("")}</div>`;
+  }
+
+  // Two series with different definitions (scale BIA vs band estimate) drawn on
+  // the same axis for comparison. Never merged into one average.
+  function renderBodyCompareChart(scalePoints, bandPoints, meta) {
+    const clean = (pts) => (pts || []).filter((p) => Number.isFinite(Number(p.value)));
+    const a = clean(scalePoints), b = clean(bandPoints);
+    const vals = [...a, ...b].map((p) => Number(p.value));
+    if (!vals.length) return '<div class="card-note">该指标暂无趋势数据</div>';
+    const W = 320, H = 208, left = 40, right = W - 14, top = 16, bottom = H - 34;
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const pad = Math.max(10, (hi - lo) * 0.16);
+    const yLo = lo - pad, yHi = hi + pad;
+    const span = Math.max(1e-6, yHi - yLo);
+    const x = (i, n) => n <= 1 ? (left + right) / 2 : left + i * (right - left) / (n - 1);
+    const y = (v) => bottom - (Number(v) - yLo) / span * (bottom - top);
+    const path = (pts) => pts.map((p, i) => `${i ? "L" : "M"}${x(i, pts.length).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
+    const dots = (pts, color, key) => pts.map((p, i) => {
+      if (key === "scale" && pts.length > 70 && i % 2 && i !== pts.length - 1) return "";
+      return `<circle cx="${x(i, pts.length).toFixed(1)}" cy="${y(p.value).toFixed(1)}" r="2.4" fill="${color}" stroke="var(--surface-solid)" stroke-width="1"><title>${escapeHtml(p.date || "")} · ${fmtNum(p.value, 0)} kcal</title></circle>`;
+    }).join("");
+    const scaleColor = `var(--body-${meta.tone}, var(--body-primary))`;
+    const bandColor = "var(--body-blue, #4A9BF5)";
+    return `<div class="svg-chart-wrap body-chart-wrap">
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="基础代谢对比图">
+        ${[0, 0.5, 1].map((r) => `<line x1="${left}" y1="${(top + r * (bottom - top)).toFixed(1)}" x2="${right}" y2="${(top + r * (bottom - top)).toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`).join("")}
+        ${a.length ? `<path d="${path(a)}" fill="none" stroke="${scaleColor}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
+        ${b.length ? `<path d="${path(b)}" fill="none" stroke="${bandColor}" stroke-width="2" stroke-dasharray="5 3" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
+        ${dots(a, scaleColor, "scale")}${dots(b, bandColor, "band")}
+        <text x="${left - 6}" y="${top + 4}" text-anchor="end" class="chart-axis-label">${fmtNum(yHi, 0)}</text>
+        <text x="${left - 6}" y="${bottom + 4}" text-anchor="end" class="chart-axis-label">${fmtNum(yLo, 0)}</text>
+        <text x="${left}" y="${H - 5}" class="chart-axis-label">${escapeHtml((a[0] || b[0])?.date || "")}</text>
+        <text x="${right}" y="${H - 5}" text-anchor="end" class="chart-axis-label">${escapeHtml((a[a.length - 1] || b[b.length - 1])?.date || "")}</text>
+      </svg>
+      <div class="body-compare-legend">
+        <span><i style="background:${scaleColor}"></i>体脂秤 ${a.length ? fmtNum(a[a.length - 1].value, 0) : "—"}</span>
+        <span><i style="background:${bandColor}"></i>手环 ${b.length ? fmtNum(b[b.length - 1].value, 0) : "—"}</span>
+      </div>
+    </div>`;
   }
 
   function renderBodyMetricChart(points, meta, opts = {}) {
@@ -6682,6 +6732,31 @@
     const renderTrend = (payload) => {
       const rangeLabel = SCOPE_LABELS.find((s) => s.id === scope)?.label || "区间";
       const windowLabel = bodyRangeText(payload.window_start, payload.window_end);
+      // Classification metrics (body type / shape) have no numeric series. Render
+      // their history as dated rows instead of trying to draw a meaningless curve.
+      if (meta.text) {
+        const recs = (payload.records || []).filter((r) => r[metricKey] != null);
+        const rows = recs.slice(0, 80).map((r) => `<div class="body-detail-kv">
+          <span class="body-kv-label">${escapeHtml(bodyDateParts(r).full)}</span>
+          <span class="body-kv-value body-tone-${meta.tone}">${escapeHtml(String(r[metricKey]))}</span>
+          <span class="body-kv-delta"></span>
+        </div>`).join("");
+        const distinct = [...new Set(recs.map((r) => String(r[metricKey])))];
+        const html = `
+          ${bodySheetWindowHtml(payload, scope)}
+          <div class="body-trend-summary">
+            <div><span>当前</span><strong class="body-tone-${meta.tone}">${distinct.length ? escapeHtml(distinct[0]) : "—"}</strong></div>
+            <div><span>本区间出现</span><strong>${distinct.length} 种</strong></div>
+          </div>
+          <div class="section-head"><h2>${escapeHtml(meta.label)}历史</h2><span>${recs.length} 条</span></div>
+          <div class="card grouped-card body-kv-card">${rows || '<div class="card-note">该区间暂无记录</div>'}</div>
+          <p class="card-note">身体类型 / 身体形态是体脂秤给出的分类结果，按日期列出，不适合用数值曲线展示。</p>`;
+        bodySheetUpdate(dialog, `${meta.label}趋势`, windowLabel, html, () => closeBodySheet());
+        bindBodySheetWindow(dialog, payload,
+          (next) => load(next, null),
+          (endIso, dir) => load(scope, shiftIsoDate(endIso, dir)));
+        return;
+      }
       const points = (payload.series?.[metricKey] || []).filter((p) => Number.isFinite(Number(p.value)));
       const vals = points.map((p) => Number(p.value));
       const first = points[0], last = points[points.length - 1];
@@ -6708,7 +6783,10 @@
           <div class="body-trend-change">${change == null ? '<span class="body-delta is-flat">暂无对比</span>' : `${bodyDeltaHtml(change, meta.digits, false)}<span class="body-trend-change-note">较${rangeLabel}区间起点</span>`}</div>
         </div>
         <div class="body-trend-stats">${stats}</div>
-        <div class="apple-chart-card body-trend-chart">${renderBodyMetricChart(points, meta, { interactive: true })}</div>
+        ${metricKey === "basal_metabolism_kcal"
+          ? `<div class="apple-chart-card body-trend-chart">${renderBodyCompareChart(points, payload.band_bmr || [], meta)}</div>
+             <p class="card-note">体脂秤按生物电阻抗估算基础代谢（约 ${last ? fmtNum(last.value, 0) : "—"} kcal），手环按心率等数据估算（区间均值 ${Number.isFinite(Number(payload.band_bmr_avg)) ? fmtNum(payload.band_bmr_avg, 0) : "—"} kcal）。两者口径不同，仅作对比，不合并平均。</p>`
+          : `<div class="apple-chart-card body-trend-chart">${renderBodyMetricChart(points, meta, { interactive: true })}</div>`}
         <div class="section-head"><h2>${escapeHtml(meta.label)}记录</h2><span>${records.length} 条</span></div>
         <div class="card grouped-card body-record-list">${rows || '<div class="card-note">该区间暂无记录</div>'}</div>
         <p class="card-note">可切换日 / 周 / 月 / 6个月 / 年，或左右翻动区间，查看不同时间段的${escapeHtml(meta.label)}；数据点与记录都能打开当次完整测量。</p>`;
@@ -6786,13 +6864,23 @@
     const cards = [...(data.cards || [])].sort((a, b) => BODY_METRIC_ORDER.indexOf(a.key) - BODY_METRIC_ORDER.indexOf(b.key));
     const cardGrid = cards.map((c) => {
       const meta = bodyMetricMeta(c.key, c);
-      const delta = Number.isFinite(Number(c.value)) && Number.isFinite(Number(previous[c.key]))
+      const isText = meta.text || c.text === true;
+      const delta = !isText && Number.isFinite(Number(c.value)) && Number.isFinite(Number(previous[c.key]))
         ? Number(c.value) - Number(previous[c.key]) : null;
+      const foot = isText
+        ? `<span>点击查看历史</span>`
+        : (bodyDeltaHtml(delta, meta.digits) || `<span>${(series[c.key] || []).length} 条趋势</span>`);
+      // The scale and the band measure basal metabolism differently. Keep the
+      // official (scale) number as the card value and show the band's daily value
+      // underneath, clearly labelled so the two are never confused or averaged.
+      const bandNote = c.key === "basal_metabolism_kcal" && Number.isFinite(Number(data.band_bmr_latest))
+        ? `<span class="body-metric-band-note">手环 ${fmtNum(data.band_bmr_latest, 0)}</span>` : "";
       return `<button type="button" class="body-metric-card body-tone-${meta.tone}" data-body-metric="${escapeHtml(c.key)}" aria-label="查看${escapeHtml(meta.label)}趋势">
         <span class="body-metric-label">${escapeHtml(meta.label)}</span>
-        <span class="body-metric-value">${fmtNum(c.value, meta.digits)}<small>${escapeHtml(meta.unit)}</small></span>
-        <span class="body-metric-foot">${bodyDeltaHtml(delta, meta.digits) || `<span>${(series[c.key] || []).length} 条趋势</span>`}</span>
-        ${bodySparkline(series[c.key], meta.tone)}
+        <span class="body-metric-value${isText ? " is-text" : ""}">${isText ? escapeHtml(String(c.value ?? "—")) : fmtNum(c.value, meta.digits)}<small>${escapeHtml(meta.unit)}</small></span>
+        <span class="body-metric-foot">${foot}</span>
+        ${bandNote}
+        ${isText ? "" : bodySparkline(series[c.key], meta.tone)}
       </button>`;
     }).join("");
     // The page list stays scannable: newest 10 weigh-ins, with the rest folded

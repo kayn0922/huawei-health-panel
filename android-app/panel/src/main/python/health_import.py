@@ -54,6 +54,12 @@ BODY_CORE_TYPES: dict[int, tuple[str, int]] = {
     2051: ("heart_rate_bpm", 0),
     2070: ("waist_hip_ratio", 3),
     2072: ("asmi", 2),
+    # Huawei's own classification codes. 2054 is the body type (1 = 标准型 on the
+    # official 2026-12-01 readout) and 2075 the body shape (2 = 匀称型). Kept as raw
+    # integers in the DB; the API maps only the codes actually observed so no
+    # invented labels ever reach the UI.
+    2054: ("body_type_code", 0),
+    2075: ("body_shape_code", 0),
 }
 
 # Segmental bio-impedance (ohm) -> stored as a compact JSON object on each weigh-in.
@@ -90,7 +96,7 @@ BODY_SEG_COMP_TYPES: dict[int, tuple[str, int]] = {
 # being written as columns: the importer compares it with the value stored in
 # sync_meta and re-extracts the whole weigh-in history on upgrade, otherwise old
 # rows keep NULL in the new columns (the incremental cursor never revisits them).
-BODY_IMPORT_VERSION = 4
+BODY_IMPORT_VERSION = 5
 
 BODY_ALL_TYPES: set[int] = set(BODY_CORE_TYPES) | set(BODY_SEGMENT_TYPES) | {
     2002, 2051, 2054, 2055, 2059, 2060, 2061, 2062, 2063, 2064,
