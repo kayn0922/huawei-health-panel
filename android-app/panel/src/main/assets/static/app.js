@@ -6459,7 +6459,9 @@
   function bodyRefPillHtml(ref, digits = 1, unit = "") {
     const info = bodyRefInfo(ref, digits, unit);
     if (!info || !info.status) return "";
-    return `<span class="body-ref-pill is-${escapeHtml(info.status.tone)}">${escapeHtml(info.status.label)}</span>`;
+    // Keep the pill short: "标准(临界)" -> "临界" so it fits a 3-column card.
+    const label = info.status.label.replace(/^标准\((.+)\)$/, "$1");
+    return `<span class="body-ref-pill is-${escapeHtml(info.status.tone)}">${escapeHtml(label)}</span>`;
   }
 
   function bodyDeltaHtml(delta, digits = 1, withLabel = true) {
@@ -6810,7 +6812,7 @@
       const records = (payload.records || []).filter((r) => Number.isFinite(Number(r[metricKey])));
       const rows = records.slice(0, 60).map((r) => `<button type="button" class="body-record-row" data-body-record="${escapeHtml(r.start_ms ?? r.date)}">
         <span class="body-record-main"><strong>${escapeHtml(bodyDateParts(r).full)}</strong><small>${escapeHtml(r.start_ms != null ? "点击查看完整测量" : "")}</small></span>
-        <span class="body-record-value body-tone-${meta.tone}">${fmtNum(r[metricKey], meta.digits)}<small>${escapeHtml(meta.unit)}</small>${bodyRefPillHtml({ status: r.status || null }, meta.digits, meta.unit)}</span>
+        <span class="body-record-value body-tone-${meta.tone}">${fmtNum(r[metricKey], meta.digits)}<small>${escapeHtml(meta.unit)}</small>${bodyRefPillHtml({ status: r.statuses?.[metricKey] || r.status || null }, meta.digits, meta.unit)}</span>
         <span class="body-record-chevron">›</span>
       </button>`).join("");
       const stats = [

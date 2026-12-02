@@ -2917,6 +2917,12 @@ def _body_record(row: dict[str, Any]) -> dict[str, Any]:
     extra = row.get("extra_json")
     rec["extra"] = json.loads(extra) if extra else None
     rec.update(_body_classification(row))
+    # Per-metric official status, so a history row can show "超重 / 标准" etc.
+    rec["statuses"] = {
+        key: st["status"]
+        for key in BODY_REFERENCE_BANDS
+        if (st := _body_reference(key, rec[key])) and st["status"]
+    }
     return rec
 
 
