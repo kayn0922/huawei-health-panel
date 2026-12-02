@@ -2921,7 +2921,7 @@ def _body_record(row: dict[str, Any]) -> dict[str, Any]:
     rec["statuses"] = {
         key: st["status"]
         for key in BODY_REFERENCE_BANDS
-        if (st := _body_reference(key, rec[key])) and st["status"]
+        if (st := _body_reference(key, rec.get(key))) and st["status"]
     }
     return rec
 
@@ -3187,10 +3187,15 @@ def get_body_measurements(
         # The front-end draws the official body-type matrix / body-shape figure.
         # Expose the raw scale code next to the display label so it can highlight
         # the correct cell without guessing from the text.
-        class_labels = _body_classification(latest)
+        class_row = next(
+            (r for r in reversed(window_rows)
+             if r.get("body_type_code") is not None or r.get("body_shape_code") is not None),
+            {},
+        )
+        class_labels = _body_classification(class_row)
         classification: dict[str, dict[str, Any]] = {}
         for col, key in (("body_type_code", "body_type"), ("body_shape_code", "body_shape")):
-            code = latest.get(col)
+            code = class_row.get(col)
             if code is None:
                 continue
             try:
