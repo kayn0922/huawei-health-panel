@@ -7,7 +7,7 @@ on:
       - feature/body-composition
 
 permissions:
-  contents: read
+  contents: write
   actions: write
 
 jobs:
@@ -83,7 +83,7 @@ jobs:
           set -e
           APK=$(find android-app/panel/build/outputs/apk -name '*.apk' -type f | head -1)
           test -n "$APK" && test -f "$APK"
-          NAME="health-panel-body-v1.1.0-debug.apk"
+          NAME="health-panel-body-v1.11.0-debug.apk"
           cp "$APK" "$RUNNER_TEMP/$NAME"
           echo "path=$RUNNER_TEMP/$NAME" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
@@ -96,3 +96,12 @@ jobs:
           path: ${{ steps.apk.outputs.path }}
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish APK to rolling release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh release view build-latest > /dev/null 2>&1 || \
+            gh release create build-latest --title "Latest build" --notes "Automated debug build of feature/body-composition"
+          gh release upload build-latest "${{ steps.apk.outputs.path }}" --clobber
