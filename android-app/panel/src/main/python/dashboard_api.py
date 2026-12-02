@@ -2354,6 +2354,17 @@ def _classify_hr_zone(hr_val: float, rhr: float, hrr: float) -> int:
     return 5
 
 
+def _median_smooth(vals: list[float], half: int = 2) -> list[float]:
+    """Centred median filter used to tame sensor spikes in workout series."""
+    if len(vals) <= 2:
+        return list(vals)
+    out: list[float] = []
+    for i in range(len(vals)):
+        window = sorted(vals[max(0, i - half): i + half + 1])
+        out.append(window[len(window) // 2])
+    return out
+
+
 def _pace_series_from_distance(raw_dist: Any, start_ms: int) -> list[dict[str, Any]]:
     """Turn the watch's cumulative-distance stream into a smoothed pace curve.
 
@@ -2373,7 +2384,8 @@ def _pace_series_from_distance(raw_dist: Any, start_ms: int) -> list[dict[str, A
         return []
     out: list[dict[str, Any]] = []
     n = len(pts)
-    win = 3
+    win = 6
+    paces: list[float] = []
     for i in range(n):
         j0, j1 = max(0, i - win), min(n - 1, i + win)
         dd = pts[j1][1] - pts[j0][1]
@@ -2388,6 +2400,7 @@ def _pace_series_from_distance(raw_dist: Any, start_ms: int) -> list[dict[str, A
             continue
         el = pts[i][0]
         t_ms = start_ms + int(round(el * 1000))
+        paces.append(pace)
         out.append({
             "elapsed_s": round(el, 1),
             "time": dt.datetime.fromtimestamp(t_ms / 1000.0, tz=TZ_PLUS8).strftime("%H:%M:%S"),
@@ -2395,6 +2408,18 @@ def _pace_series_from_distance(raw_dist: Any, start_ms: int) -> list[dict[str, A
             "pace_s_per_km": round(pace, 1),
             "speed_kmh": round(speed * 3.6, 2),
         })
+    if out:
+        # Treadmill speed streams are noisy per second; a light median + average
+        # pass gives the same legible shape as the official app's curve.
+        smooth = _median_smooth(paces, 2)
+        for _ in range(1):
+            smooth = [
+                sum(smooth[max(0, i - 2): i + 3]) / len(smooth[max(0, i - 2): i + 3])
+                for i in range(len(smooth))
+            ]
+        for pt, pv in zip(out, smooth):
+            pt["pace_s_per_km"] = round(pv, 1)
+            pt["speed_kmh"] = round(3600.0 / pv, 2) if pv > 0 else pt["speed_kmh"]
     if len(out) > 400:
         step = len(out) / 400.0
         out = [out[min(len(out) - 1, int(round(i * step)))] for i in range(400)]
@@ -2548,6 +2573,16 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
                                 "stride_cm": round(float(pt[7]), 1) if len(pt) > 7 and pt[7] is not None else None,
                                 "hang_time_ms": round(float(pt[8]), 1) if len(pt) > 8 and pt[8] is not None else None,
                             })
+                # Sensor spikes (e.g. a single 600 ms ground-contact sample) wreck the
+                # auto-scaled axis, so median-filter the two form channels.
+                ps = detail["posture_series"]
+                if len(ps) >= 7:
+                    for key, nd in (("gct_ms", 0), ("vo_cm", 2)):
+                        vals = [p[key] for p in ps]
+                        if all(v is not None for v in vals):
+                            sm = _median_smooth([float(v) for v in vals], 3)
+                            for p, v in zip(ps, sm):
+                                p[key] = int(round(v)) if nd == 0 else round(v, nd)
         except Exception:
             pass
 
