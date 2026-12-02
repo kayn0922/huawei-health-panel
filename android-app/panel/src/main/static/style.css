@@ -6081,7 +6081,7 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 .body-metric-value small { font-size: 9px; color: var(--text-3); font-weight: 600; margin-left: 2px; }
 .body-metric-foot { min-height: 14px; font-size: 10px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .body-metric-foot .body-delta { padding: 1px 5px; font-size: 9px; }
-.body-spark { position: absolute; right: 6px; bottom: 7px; width: 42px; height: 18px; opacity: .55; pointer-events: none; }
+.body-spark { position: absolute; right: 6px; top: 9px; width: 38px; height: 15px; opacity: .4; pointer-events: none; }
 
 .body-composition-card { display: flex; align-items: center; gap: 16px; padding: 15px 16px; }
 .body-composition-ring { position: relative; width: 104px; height: 104px; flex: none; }
@@ -6277,7 +6277,7 @@ dialog.body-detail-sheet.is-closing .body-sheet-surface { animation: bodySheetOu
 .body-ref-pill.is-ok { color: #34C759; background: rgba(52,199,89,.14); }
 .body-ref-pill.is-high { color: #FF9500; background: rgba(255,149,0,.15); }
 .body-ref-pill.is-very { color: #FF3B30; background: rgba(255,59,48,.14); }
-.body-metric-ref { display: block; margin-top: 3px; padding-right: 44px; font-size: 10px; line-height: 1.2; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.body-metric-ref { display: block; margin-top: 3px; font-size: 10px; line-height: 1.2; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .body-ref-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 10px; padding: 9px 12px; border-radius: 12px; background: var(--surface-2); font-size: 12px; }
 .body-ref-strip-status b { font-weight: 700; }
 .body-ref-strip-status b.is-low { color: #4A9BF5; }
