@@ -2870,7 +2870,7 @@ def export_workout_gpx(db_path: str | Path, workout_id: int) -> tuple[str, str]:
 
 WEEKDAY_CN = ("一", "二", "三", "四", "五", "六", "日")
 METRIC_TITLES = {
-    "temperature": "温度",
+    "temperature": "体温",
     "body_temperature": "体温",
     "skin_temperature": "腕温",
     "heart_rate": "心率",
@@ -3779,22 +3779,52 @@ def get_metric_detail(
                 values = [row[key] for row in rows if row.get(key) is not None]
                 return round(sum(values) / len(values), 2) if values else None
 
+            # A reading taken in the watch's 体温 app writes the core temperature and
+            # the wrist skin temperature as two absolute points sharing one timestamp
+            # (verified 2026-12-02: 36.7 °C / 31.5 °C). The night-time wrist figure
+            # stored on daily_summary is a *baseline delta*, not an absolute value, so
+            # the two live in different fields and the UI only falls back to the delta
+            # curve when no absolute wrist reading exists for the period.
+            wrist_by_date: dict[str, float] = {}
+            for r in con.execute(
+                "SELECT date, AVG(value) AS v FROM vitals_points "
+                "WHERE metric='wrist_temperature' AND date >= ? AND date <= ? GROUP BY date",
+                (str(cur_start), str(anchor_end)),
+            ):
+                if r["v"] is not None:
+                    wrist_by_date[str(r["date"])] = round(float(r["v"]), 2)
+            for row in days:
+                row["wrist_temp_avg"] = wrist_by_date.get(str(row["date"]))
+
             if sc == "D":
-                body_points = []
+                paired: dict[str, dict[str, Any]] = {}
                 for row in con.execute(
-                    "SELECT ts_iso, value FROM vitals_points WHERE metric='body_temperature' AND date=? ORDER BY ts_ms",
+                    "SELECT metric, ts_iso, value FROM vitals_points "
+                    "WHERE metric IN ('body_temperature','wrist_temperature') AND date=? ORDER BY ts_ms",
                     (str(anchor_end),),
                 ):
                     stamp = dt.datetime.fromisoformat(row["ts_iso"])
-                    body_points.append({"minute": stamp.hour * 60 + stamp.minute + stamp.second / 60,
-                                        "label": stamp.strftime("%H:%M"), "body": row["value"]})
-                base_resp.update(temperature_points=body_points,
-                                 daily_body=average(days, "temp_avg"),
-                                 daily_wrist=average(days, "skin_temp_baseline_delta"))
+                    slot = paired.setdefault(row["ts_iso"], {
+                        "minute": stamp.hour * 60 + stamp.minute + stamp.second / 60,
+                        "label": stamp.strftime("%H:%M"),
+                    })
+                    slot[row["metric"]] = row["value"]
+                base_resp.update(
+                    temperature_points=[
+                        {"minute": paired[key]["minute"], "label": paired[key]["label"],
+                         "body": paired[key].get("body_temperature"),
+                         "wrist": paired[key].get("wrist_temperature")}
+                        for key in sorted(paired)
+                    ],
+                    daily_body=average(days, "temp_avg"),
+                    daily_wrist=average(days, "skin_temp_baseline_delta"),
+                    daily_wrist_abs=average(days, "wrist_temp_avg"),
+                )
             else:
                 base_resp["temperature_points"] = [
                     {"label": label, "tick": tick, "body": average(rows, "temp_avg"),
-                     "wrist": average(rows, "skin_temp_baseline_delta")}
+                     "wrist": average(rows, "wrist_temp_avg"),
+                     "delta": average(rows, "skin_temp_baseline_delta")}
                     for _, tick, label, rows in _group_period_slots(days, cur_start, anchor_end, sc)
                 ]
             base_resp["typical_band"] = _pct_band(prior_wrist) if len(prior_wrist) >= 5 else None

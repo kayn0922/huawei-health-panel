@@ -24,6 +24,7 @@ import vascular_research as vascular
 import respiratory_research as respiratory
 from health_import import (
     BODY_IMPORT_VERSION,
+    VITALS_IMPORT_VERSION,
     WORKOUT_IMPORT_VERSION,
     extract_body_girths, extract_body_measurements, extract_daily_summary, extract_devices, extract_ecg,
     extract_sleep_sessions, extract_vitals, extract_workouts,
@@ -168,6 +169,7 @@ def import_snapshot(
                         "last_source_modified_ms": str(max_mod_ms),
                         "body_import_version": str(BODY_IMPORT_VERSION),
                         "workout_import_version": str(WORKOUT_IMPORT_VERSION),
+                        "vitals_import_version": str(VITALS_IMPORT_VERSION),
                     }
                     if source_db_signature:
                         meta["source_db_signature"] = str(source_db_signature)
@@ -210,7 +212,22 @@ def import_snapshot(
                             "devices": extract_devices(source_db),
                             "sync_meta": meta,
                         })
-                        vitals = extract_vitals(source_db, timezone, now_ms, min_mod_ms, hourly_start_ms)
+                        # Vitals type map version: newly tracked point type_ids (e.g. the
+                        # watch's 体温 readings) already exist in the source DB with an old
+                        # modified_time, so the incremental cursor skips them forever
+                        # unless the whole vitals history is walked once on upgrade.
+                        try:
+                            row = target.execute(
+                                "SELECT value FROM sync_meta WHERE key='vitals_import_version';"
+                            ).fetchone()
+                            vitals_prev_version = int(row[0]) if row else 0
+                        except (sqlite3.Error, TypeError, ValueError):
+                            vitals_prev_version = 0
+                        if vitals_prev_version < VITALS_IMPORT_VERSION:
+                            vitals_min_mod, vitals_hourly = None, None
+                        else:
+                            vitals_min_mod, vitals_hourly = min_mod_ms, hourly_start_ms
+                        vitals = extract_vitals(source_db, timezone, now_ms, vitals_min_mod, vitals_hourly)
                         # Body-scale data is written sparsely and its modified_time may be far
                         # older than the last sync cursor (e.g. on app upgrade, or when the
                         # scale was used offline). If the target table is empty or nearly so,

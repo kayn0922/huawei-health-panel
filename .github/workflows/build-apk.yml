@@ -83,7 +83,7 @@ jobs:
           set -e
           APK=$(find android-app/panel/build/outputs/apk -name '*.apk' -type f | head -1)
           test -n "$APK" && test -f "$APK"
-          NAME="health-panel-body-v1.11.0-debug.apk"
+          NAME="health-panel-debug.apk"
           cp "$APK" "$RUNNER_TEMP/$NAME"
           echo "path=$RUNNER_TEMP/$NAME" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"

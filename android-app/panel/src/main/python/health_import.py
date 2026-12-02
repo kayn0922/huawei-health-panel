@@ -14,6 +14,14 @@ from typing import Any
 SPH_METRICS: dict[int, tuple[str, str, int]] = {
     # HiHealthPointType.DATA_POINT_BODY_THERMOMETER, Huawei constant values.
     2104: ("body_temperature", "°C", 2),
+    # The watch writes every manual body-temperature reading from the 体温 app as a
+    # pair of point rows sharing one timestamp: 400011975 is the estimated core
+    # temperature and 400012430 the wrist skin temperature measured at the same
+    # moment (verified on a 2026-12-02 snapshot: 36.7 °C / 31.5 °C). Continuous
+    # background monitoring never reaches this table — Huawei keeps it on-device —
+    # so only readings explicitly taken on the watch show up here.
+    400011975: ("body_temperature", "°C", 2),
+    400012430: ("wrist_temperature", "°C", 2),
     2002: ("heart_rate", "bpm", 1),
     2105: ("resting_hr", "bpm", 1),
     2103: ("spo2", "%", 1),
@@ -128,6 +136,12 @@ BODY_IMPORT_VERSION = 6
 # streams (per-second distance, power, running form) start being written, so the
 # whole workout history is re-extracted once instead of waiting for a new sync.
 WORKOUT_IMPORT_VERSION = 2
+
+# Version of the SPH metric map. Bumped when new point type_ids become tracked
+# vitals: their historical rows carry an old modified_time, so the incremental
+# cursor would never pick them up and the whole vitals history must be re-walked.
+# v2 added the watch's 体温 app readings (400011975 / 400012430).
+VITALS_IMPORT_VERSION = 2
 
 BODY_ALL_TYPES: set[int] = set(BODY_CORE_TYPES) | set(BODY_SEGMENT_TYPES) | {
     2002, 2051, 2054, 2055, 2059, 2060, 2061, 2062, 2063, 2064,
@@ -318,7 +332,10 @@ def extract_vitals(
         metric, unit, ndigits = SPH_METRICS[int(r["type_id"])]
         ts_ms = int(r["start_time"])
         val = _clean_float(r["value"])
-        if val is None or (metric == "body_temperature" and not 25 <= val <= 45):
+        # Guard against scale/unit glitches: a core temperature outside 25–45 °C and
+        # a wrist temperature outside 20–42 °C are both physically impossible.
+        if val is None or (metric == "body_temperature" and not 25 <= val <= 45) \
+                or (metric == "wrist_temperature" and not 20 <= val <= 42):
             continue
         points.append({
             "metric": metric,

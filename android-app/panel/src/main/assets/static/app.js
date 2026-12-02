@@ -404,7 +404,7 @@
   ];
 
   const METRIC_META = {
-    temperature: { title: "温度" },
+    temperature: { title: "体温" },
     ecg: { title: "心电图" },
     ecg_record: { title: "心电图记录" },
 
@@ -7677,6 +7677,18 @@
     const scope = data.scope || detailState.scope;
     const daily = scope === "D";
     const values = data.temperature_points || [];
+    // A reading taken with the watch's 体温 app stores an absolute wrist temperature,
+    // while the nightly figure is a deviation from the personal baseline. Both feed
+    // the second series, so the card has to know which one it is drawing.
+    const wristAbsolute = values.some((point) => Number.isFinite(point.wrist))
+      || Number.isFinite(data.daily_wrist_abs);
+    // Older periods only carry the nightly baseline delta; normalise it into `wrist`
+    // so a single series renderer can draw either shape.
+    if (!wristAbsolute) {
+      values.forEach((point) => {
+        if (!Number.isFinite(point.wrist) && Number.isFinite(point.delta)) point.wrist = point.delta;
+      });
+    }
     const formatBody = (value) => Number.isFinite(value) ? `${fmtNum(value, 1)} °C` : "—";
     const formatWrist = (value) => Number.isFinite(value) ? `${signedTemperature(value)} °C` : "—";
     body.innerHTML = `
@@ -7692,7 +7704,7 @@
         </div>
         <div class="temperature-readouts">
           <div class="temperature-body"><span>体温</span><strong id="temperature-body">—</strong></div>
-          <div class="temperature-wrist"><span>腕温 · 基线偏差</span><strong id="temperature-wrist">—</strong></div>
+          <div class="temperature-wrist"><span>${wristAbsolute ? "皮肤温度" : "腕温 · 基线偏差"}</span><strong id="temperature-wrist">—</strong></div>
         </div>
         <p class="card-note" id="temperature-label"></p>
         <div class="svg-chart-wrap" id="temperature-plot"></div>
@@ -7716,7 +7728,9 @@
     const wristReadout = $("temperature-wrist");
     const label = $("temperature-label");
     const bodyValues = values.map((p) => p.body).concat(daily ? [data.daily_body] : []).filter(Number.isFinite);
-    const wristValues = values.map((p) => p.wrist).concat(daily ? [data.daily_wrist] : []).filter(Number.isFinite);
+    const wristValues = (wristAbsolute
+      ? values.map((p) => p.wrist).concat(daily ? [data.daily_wrist_abs] : [])
+      : values.map((p) => (p.delta ?? p.wrist)).concat(daily ? [data.daily_wrist] : [])).filter(Number.isFinite);
     if (!bodyValues.length && !wristValues.length) {
       label.textContent = "本周期暂无体温或腕温记录";
       return;
@@ -7730,8 +7744,16 @@
     const bodyLow = Math.min(35.5, ...bodyValues), bodyHigh = Math.max(37.5, ...bodyValues);
     const band = data.typical_band || [];
     const wristLimit = Math.max(1, ...wristValues.concat(band).map(Math.abs));
+    // Absolute wrist temperatures sit ~5 °C under the core reading, so they get their
+    // own scale on the right axis instead of being squashed against the body curve.
+    const wristLow = wristValues.length ? Math.min(...wristValues) - .6 : 29;
+    const wristHigh = wristValues.length ? Math.max(...wristValues) + .6 : 36;
     const scale = (low, high) => (value) => bottom - (value - low) / (high - low) * (bottom - top);
-    const yBody = scale(bodyLow, bodyHigh), yWrist = scale(-wristLimit, wristLimit);
+    const yBody = scale(bodyLow, bodyHigh);
+    const yWrist = wristAbsolute ? scale(wristLow, wristHigh) : scale(-wristLimit, wristLimit);
+    const wristTick = (fraction) => wristAbsolute
+      ? fmtNum(wristLow + (wristHigh - wristLow) * fraction, 1)
+      : signedTemperature(wristLimit * (fraction * 2 - 1));
     function series(key, y, color, dashed = false) {
       let path = "";
       let connected = false;
@@ -7759,19 +7781,22 @@
     const plot = $("temperature-plot");
     plot.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="体温与腕温偏差叠加图">
       <text x="2" y="10" fill="${warm}" font-size="9">°C</text>
-      <text x="316" y="10" fill="${cool}" text-anchor="end" font-size="9">Δ°C</text>
-      ${wristValues.length && band.length ? `<rect x="${left}" y="${yWrist(band[1])}" width="${right - left}"
+      <text x="316" y="10" fill="${cool}" text-anchor="end" font-size="9">${wristAbsolute ? "°C" : "Δ°C"}</text>
+      ${!wristAbsolute && wristValues.length && band.length ? `<rect x="${left}" y="${yWrist(band[1])}" width="${right - left}"
         height="${Math.max(1, yWrist(band[0]) - yWrist(band[1]))}" fill="${cool}" opacity=".12"/>` : ""}
       ${[0, .25, .5, .75, 1].map((fraction) => {
         const y = bottom - fraction * (bottom - top);
         return `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="var(--border)"
           ${fraction === .5 && wristValues.length ? 'stroke-dasharray="4 3"' : ""}/>
           <text x="2" y="${y + 3}" fill="${warm}" font-size="9">${fmtNum(bodyLow + (bodyHigh - bodyLow) * fraction, 1)}</text>
-          <text x="316" y="${y + 3}" fill="${cool}" text-anchor="end" font-size="9">${signedTemperature(wristLimit * (fraction * 2 - 1))}</text>`;
+          <text x="316" y="${y + 3}" fill="${cool}" text-anchor="end" font-size="9">${wristTick(fraction)}</text>`;
       }).join("")}
       ${series("body", yBody, warm)}
       ${daily && !values.length ? dailyLine(data.daily_body, yBody, warm, "body") : ""}
-      ${daily ? dailyLine(data.daily_wrist, yWrist, cool, "wrist") : series("wrist", yWrist, cool, true)}
+      ${values.length ? series("wrist", yWrist, cool, !wristAbsolute) : ""}
+      ${daily && !values.length
+        ? dailyLine(wristAbsolute ? data.daily_wrist_abs : data.daily_wrist, yWrist, cool, "wrist")
+        : ""}
       <line id="temperature-cursor" y1="${top}" y2="${bottom}" stroke="var(--text-2)" opacity=".58" visibility="hidden"/>
       ${ticks.map(({px, tick}) => `<text x="${px}" y="180" text-anchor="middle" font-size="9" fill="var(--text-2)">${escapeHtml(tick)}</text>`).join("")}
     </svg>`;
@@ -7782,9 +7807,13 @@
       if (index === lastIndex) return;
       lastIndex = index;
       const point = values[index];
-      bodyReadout.textContent = formatBody(point?.body ?? (daily && !values.length ? data.daily_body : null));
-      wristReadout.textContent = formatWrist(daily ? data.daily_wrist : point?.wrist);
-      label.textContent = [point?.label || data.anchor_date, daily && wristValues.length ? "腕温虚线为当晚偏差" : ""].filter(Boolean).join(" · ");
+      bodyReadout.textContent = formatBody(point?.body ?? (daily ? data.daily_body : null));
+      const wristValue = Number.isFinite(point?.wrist)
+        ? point.wrist
+        : (daily ? (wristAbsolute ? data.daily_wrist_abs : data.daily_wrist) : null);
+      wristReadout.textContent = wristAbsolute ? formatBody(wristValue) : formatWrist(wristValue);
+      label.textContent = [point?.label || data.anchor_date,
+        daily && !wristAbsolute && wristValues.length ? "腕温虚线为当晚偏差" : ""].filter(Boolean).join(" · ");
       const cursor = $("temperature-cursor");
       if (!point) return;
       cursor.setAttribute("x1", x(point, index));
@@ -10549,7 +10578,7 @@
       { metric: "sleep", scope: "D", title: "睡眠", color: "var(--apple-indigo)", bg: "rgba(88,86,214,0.12)", val: fmtMinHmCn(data.latest_night_sleep?.total_sleep_min ?? latest.sleep_total_min) },
       { metric: "heart_rate", scope: "D", title: "心率", color: "var(--apple-red)", bg: "rgba(255,45,85,0.12)", val: `${fmtNum(pickLatestValid(daysDesc, (d) => d.hr_last ?? d.hr_avg ?? d.hr_rest).value, 0)} 次/分` },
       { metric: "ecg", scope: "W", title: "心电图", color: "var(--apple-red)", bg: "rgba(255,45,85,0.12)", val: "查看记录" },
-      { metric: "temperature", scope: "W", title: "温度", color: "var(--apple-orange)", bg: "rgba(255,149,0,0.12)",
+      { metric: "temperature", scope: "W", title: "体温", color: "var(--apple-orange)", bg: "rgba(255,149,0,0.12)",
         val: [latest.temp_last == null ? "" : `体温 ${fmtNum(latest.temp_last, 1)} °C`,
           latest.skin_temp_baseline_delta == null ? "" : `腕温 ${signedTemperature(latest.skin_temp_baseline_delta)} °C`].filter(Boolean).join(" · ") || "体温与腕温" },
       { metric: "resting_hr", scope: "W", title: "静息心率", color: "var(--apple-red)", bg: "rgba(255,45,85,0.12)", val: `${fmtNum(pickLatestValid(daysDesc, (d) => d.hr_rest).value, 0)} 次/分` },
