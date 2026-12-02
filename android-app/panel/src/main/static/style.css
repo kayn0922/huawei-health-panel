@@ -6270,4 +6270,19 @@ dialog.body-detail-sheet.is-closing .body-sheet-surface { animation: bodySheetOu
 .body-metric-band-note { display: block; margin-top: 2px; font-size: 10px; color: var(--text-3); }
 .body-compare-legend { display: flex; justify-content: center; gap: 18px; margin-top: 2px; font-size: 11px; color: var(--text-2); }
 .body-compare-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.body-compare-legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.body-compare-legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }\n
+/* Official reference range: status pill on cards / strip + band on trend charts */
+.body-ref-pill { display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 7px; font-size: 9px; line-height: 1.4; font-weight: 600; vertical-align: middle; white-space: nowrap; }
+.body-ref-pill.is-low { color: #4A9BF5; background: rgba(74,155,245,.14); }
+.body-ref-pill.is-ok { color: #34C759; background: rgba(52,199,89,.14); }
+.body-ref-pill.is-high { color: #FF9500; background: rgba(255,149,0,.15); }
+.body-ref-pill.is-very { color: #FF3B30; background: rgba(255,59,48,.14); }
+.body-metric-ref { display: block; margin-top: 3px; font-size: 10px; line-height: 1.2; color: var(--text-3); white-space: nowrap; }
+.body-ref-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 10px; padding: 9px 12px; border-radius: 12px; background: var(--surface-2); font-size: 12px; }
+.body-ref-strip-status b { font-weight: 700; }
+.body-ref-strip-status b.is-low { color: #4A9BF5; }
+.body-ref-strip-status b.is-ok { color: #34C759; }
+.body-ref-strip-status b.is-high { color: #FF9500; }
+.body-ref-strip-status b.is-very { color: #FF3B30; }
+.body-ref-strip-range { color: var(--text-2); }
+.body-record-value .body-ref-pill { margin-left: 6px; }

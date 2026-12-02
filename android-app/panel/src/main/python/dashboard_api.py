@@ -2699,6 +2699,87 @@ BODY_SHAPE_LABELS: dict[int, str] = {
     2: "匀称型",
 }
 
+# Official in-app reference bands, transcribed from the user's 2026-12-01
+# Huawei Health "身体数据" screenshots. Four bands: low(normal) / normal / high /
+# very-high. Values are stored in the panel's own units (kg, %, kcal, bpm); the
+# official UI shows weight-like masses in 斤, so those screenshots' numbers were
+# halved. Each entry: (label, lower_bound inclusive or None, upper_bound inclusive
+# or None). None at the low end means "-inf"; None at the high end means "+inf".
+# Status tone: low=blue, ok=green, high=orange, very=red.
+BODY_REFERENCE_BANDS: dict[str, tuple[tuple[str, float | None, float | None, str], ...]] = {
+    "bmi": (
+        ("偏低", None, 18.4, "low"), ("标准", 18.5, 23.9, "ok"),
+        ("超重", 24.0, 27.9, "high"), ("肥胖", 28.0, None, "very"),
+    ),
+    "body_fat_rate": (
+        ("偏低", None, 9.9, "low"), ("标准", 10.0, 20.0, "ok"),
+        ("偏高", 20.1, 25.0, "high"), ("过高", 25.1, None, "very"),
+    ),
+    "skeletal_muscle_mass_kg": (
+        ("偏低", None, 26.75, "low"), ("标准", 26.8, 36.3, "ok"),
+        ("较多", 36.35, None, "high"),
+    ),
+    "visceral_fat_level": (
+        ("标准(健康)", None, 4.9, "ok"), ("标准(临界)", 5.0, 9.9, "ok"),
+        ("偏高", 10.0, 14.9, "high"), ("过高", 15.0, None, "very"),
+    ),
+    "asmi": (
+        ("偏低", None, 7.0, "low"), ("标准", 7.1, 8.6, "ok"),
+        ("较高", 8.7, None, "high"),
+    ),
+    "waist_hip_ratio": (
+        ("正常", None, 0.89, "ok"), ("偏高", 0.90, None, "high"),
+    ),
+    "basal_metabolism_kcal": (
+        ("偏低", None, 1653.9, "low"), ("标准", 1654.0, 1858.0, "ok"),
+        ("较高", 1858.1, None, "high"),
+    ),
+    "moisture_rate": (
+        ("偏低", None, 47.1, "low"), ("标准", 47.2, 70.0, "ok"),
+        ("偏高", 70.1, None, "high"),
+    ),
+    "bone_salt_kg": (
+        ("偏低", None, 2.545, "low"), ("标准", 2.55, 3.05, "ok"),
+        ("较多", 3.055, None, "high"),
+    ),
+    "protein_rate": (
+        ("偏低", None, 18.5, "low"), ("标准", 18.6, 24.9, "ok"),
+        ("较高", 25.0, None, "high"),
+    ),
+    "fat_free_mass_kg": (
+        ("偏低", None, 49.35, "low"), ("标准", 49.4, 66.5, "ok"),
+        ("较多", 66.55, None, "high"),
+    ),
+    "heart_rate_bpm": (
+        ("偏低", None, 54, "low"), ("正常", 55, 85, "ok"),
+        ("偏高", 86, 100, "high"), ("过高", 101, None, "very"),
+    ),
+}
+
+
+def _body_reference(key: str, value: Any) -> dict[str, Any] | None:
+    """Return the official band list plus the status for one measurement."""
+    bands = BODY_REFERENCE_BANDS.get(key)
+    if not bands:
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    status = None
+    for label, lo, hi, tone in bands:
+        if (lo is None or v >= lo) and (hi is None or v <= hi):
+            status = {"label": label, "tone": tone}
+            break
+    return {
+        "bands": [
+            {"label": label, "lo": lo, "hi": hi, "tone": tone}
+            for label, lo, hi, tone in bands
+        ],
+        "status": status,
+    }
+
+
 BODY_METRIC_FIELDS: tuple[tuple[str, str, str, int], ...] = (
     # (column, label, unit, round_digits)
     ("weight_kg", "体重", "kg", 2),
@@ -2964,6 +3045,7 @@ def get_body_measurements(
                     break
 
         series: dict[str, list[dict[str, Any]]] = {}
+        reference: dict[str, Any] = {}
         for col, _label, _unit, ndigits in BODY_METRIC_FIELDS:
             pts = [
                 {"date": r["date"], "value": round(float(r[col]), ndigits)}
@@ -2971,6 +3053,14 @@ def get_body_measurements(
             ]
             if pts:
                 series[col] = pts
+                ref = _body_reference(col, pts[-1]["value"])
+                if ref:
+                    # Attach the status to every point so the history chart and
+                    # record rows can show it without recomputing bands in JS.
+                    for p in pts:
+                        st = _body_reference(col, p["value"])
+                        p["status"] = st["status"] if st else None
+                    reference[col] = ref
 
         cards = []
         field_meta = {col: (label, unit) for col, label, unit, _d in BODY_METRIC_FIELDS}
@@ -2980,6 +3070,7 @@ def get_body_measurements(
                 cards.append({
                     "key": col, "label": label, "unit": unit,
                     "value": latest[col], "date": latest_date.get(col),
+                    "ref": reference.get(col),
                 })
 
         # Text cards: body type / shape are classification codes, not numbers.
@@ -3102,6 +3193,7 @@ def get_body_measurements(
             "latest_record": latest_record,
             "cards": cards,
             "series": series,
+            "reference": reference,
             "segments": segments,
             "segment_series": segment_series,
             "records": records,

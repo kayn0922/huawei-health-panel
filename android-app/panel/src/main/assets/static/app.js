@@ -6437,6 +6437,31 @@
     };
   }
 
+  // Format an official reference band into a compact status pill + range line.
+  // Multiple "ok" bands (e.g. visceral fat 健康/临界) are merged into one span.
+  function bodyRefInfo(ref, digits = 1, unit = "") {
+    if (!ref || !Array.isArray(ref.bands) || !ref.bands.length) return null;
+    const fmt = (v) => fmtNum(v, digits);
+    const bandText = (b) => b.lo == null && b.hi == null ? ""
+      : b.lo == null ? `≤${fmt(b.hi)}` : b.hi == null ? `≥${fmt(b.lo)}` : `${fmt(b.lo)}–${fmt(b.hi)}`;
+    const okBands = ref.bands.filter((b) => b.tone === "ok");
+    const lo = okBands.length ? okBands[0].lo : null;
+    const hi = okBands.length ? okBands[okBands.length - 1].hi : null;
+    const normal = lo == null && hi == null ? "" : lo == null ? `≤${fmt(hi)}` : hi == null ? `≥${fmt(lo)}` : `${fmt(lo)}–${fmt(hi)}`;
+    return {
+      status: ref.status || null,
+      normal: normal ? `${normal}${unit}` : "",
+      all: ref.bands.map((b) => `${b.label} ${bandText(b)}${unit}`).filter((x) => !x.endsWith(" ")).join(" · "),
+      digits,
+    };
+  }
+
+  function bodyRefPillHtml(ref, digits = 1, unit = "") {
+    const info = bodyRefInfo(ref, digits, unit);
+    if (!info || !info.status) return "";
+    return `<span class="body-ref-pill is-${escapeHtml(info.status.tone)}">${escapeHtml(info.status.label)}</span>`;
+  }
+
   function bodyDeltaHtml(delta, digits = 1, withLabel = true) {
     if (!Number.isFinite(delta) || Math.abs(delta) < Math.pow(10, -digits) / 2) {
       return withLabel ? '<span class="body-delta is-flat">较上次持平</span>' : '<span class="body-delta is-flat">持平</span>';
@@ -6554,8 +6579,20 @@
     const left = compact ? 10 : 40, right = W - (compact ? 10 : 14);
     const top = 16, bottom = H - (compact ? 24 : 34);
     const lo = Math.min(...vals), hi = Math.max(...vals);
-    const pad = Math.max(Math.pow(10, -meta.digits), (hi - lo) * 0.16);
-    const yLo = lo - pad, yHi = hi + pad;
+    // Include the official normal band in the axis so the shaded band stays on-chart.
+    const ref = opts.ref ? bodyRefInfo(opts.ref, meta.digits, meta.unit) : null;
+    let bandLo = null, bandHi = null;
+    if (ref && opts.ref) {
+      const okBands = opts.ref.bands.filter((b) => b.tone === "ok");
+      if (okBands.length) {
+        bandLo = okBands[0].lo; bandHi = okBands[okBands.length - 1].hi;
+      }
+    }
+    const axisVals = [...vals];
+    if (bandLo != null) axisVals.push(bandLo);
+    if (bandHi != null) axisVals.push(bandHi);
+    const pad = Math.max(Math.pow(10, -meta.digits), (Math.max(...axisVals) - Math.min(...axisVals)) * 0.16);
+    const yLo = Math.min(...axisVals) - pad, yHi = Math.max(...axisVals) + pad;
     const span = Math.max(1e-6, yHi - yLo);
     const n = vals.length;
     const x = (i) => n === 1 ? (left + right) / 2 : left + i * (right - left) / (n - 1);
@@ -6579,6 +6616,7 @@
           <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
         </linearGradient></defs>
         ${[0, 0.5, 1].map((r) => `<line x1="${left}" y1="${(top + r * (bottom - top)).toFixed(1)}" x2="${right}" y2="${(top + r * (bottom - top)).toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`).join("")}
+        ${bandLo != null || bandHi != null ? `<rect x="${left}" y="${y(bandHi != null ? bandHi : yHi).toFixed(1)}" width="${(right - left).toFixed(1)}" height="${(y(bandLo != null ? bandLo : yLo) - y(bandHi != null ? bandHi : yHi)).toFixed(1)}" fill="var(--body-ok, #34C759)" fill-opacity="0.10" stroke="var(--body-ok, #34C759)" stroke-opacity="0.35" stroke-dasharray="4 3" stroke-width="1"/>` : ""}
         ${area ? `<path d="${area}" fill="url(#${gradId})"/>` : ""}
         <path d="${line}" fill="none" stroke="${color}" stroke-width="${compact ? 2 : 2.4}" stroke-linecap="round" stroke-linejoin="round"/>
         ${dots}
@@ -6758,6 +6796,11 @@
         return;
       }
       const points = (payload.series?.[metricKey] || []).filter((p) => Number.isFinite(Number(p.value)));
+      const trendRef = payload.reference?.[metricKey] || (points.length ? {
+        bands: (data.cards || []).find((c) => c.key === metricKey)?.ref?.bands || [],
+        status: points[points.length - 1].status || null,
+      } : null);
+      const trendInfo = bodyRefInfo(trendRef, meta.digits, meta.unit);
       const vals = points.map((p) => Number(p.value));
       const first = points[0], last = points[points.length - 1];
       const min = vals.length ? Math.min(...vals) : null;
@@ -6767,7 +6810,7 @@
       const records = (payload.records || []).filter((r) => Number.isFinite(Number(r[metricKey])));
       const rows = records.slice(0, 60).map((r) => `<button type="button" class="body-record-row" data-body-record="${escapeHtml(r.start_ms ?? r.date)}">
         <span class="body-record-main"><strong>${escapeHtml(bodyDateParts(r).full)}</strong><small>${escapeHtml(r.start_ms != null ? "点击查看完整测量" : "")}</small></span>
-        <span class="body-record-value body-tone-${meta.tone}">${fmtNum(r[metricKey], meta.digits)}<small>${escapeHtml(meta.unit)}</small></span>
+        <span class="body-record-value body-tone-${meta.tone}">${fmtNum(r[metricKey], meta.digits)}<small>${escapeHtml(meta.unit)}</small>${bodyRefPillHtml({ status: r.status || null }, meta.digits, meta.unit)}</span>
         <span class="body-record-chevron">›</span>
       </button>`).join("");
       const stats = [
@@ -6782,14 +6825,18 @@
           <div><span>当前</span><strong class="body-tone-${meta.tone}">${last ? fmtNum(last.value, meta.digits) : "—"}<small>${escapeHtml(meta.unit)}</small></strong></div>
           <div class="body-trend-change">${change == null ? '<span class="body-delta is-flat">暂无对比</span>' : `${bodyDeltaHtml(change, meta.digits, false)}<span class="body-trend-change-note">较${rangeLabel}区间起点</span>`}</div>
         </div>
+        ${trendInfo ? `<div class="body-ref-strip">
+          <span class="body-ref-strip-status">华为标准 <b class="is-${escapeHtml(trendInfo.status?.tone || "ok")}">${escapeHtml(trendInfo.status?.label || "—")}</b></span>
+          ${trendInfo.normal ? `<span class="body-ref-strip-range">标准范围 ${escapeHtml(trendInfo.normal)}</span>` : ""}
+        </div>` : ""}
         <div class="body-trend-stats">${stats}</div>
         ${metricKey === "basal_metabolism_kcal"
           ? `<div class="apple-chart-card body-trend-chart">${renderBodyCompareChart(points, payload.band_bmr || [], meta)}</div>
              <p class="card-note">体脂秤按生物电阻抗估算基础代谢（约 ${last ? fmtNum(last.value, 0) : "—"} kcal），手环按心率等数据估算（区间均值 ${Number.isFinite(Number(payload.band_bmr_avg)) ? fmtNum(payload.band_bmr_avg, 0) : "—"} kcal）。两者口径不同，仅作对比，不合并平均。</p>`
-          : `<div class="apple-chart-card body-trend-chart">${renderBodyMetricChart(points, meta, { interactive: true })}</div>`}
+          : `<div class="apple-chart-card body-trend-chart">${renderBodyMetricChart(points, meta, { interactive: true, ref: trendRef })}</div>`}
         <div class="section-head"><h2>${escapeHtml(meta.label)}记录</h2><span>${records.length} 条</span></div>
         <div class="card grouped-card body-record-list">${rows || '<div class="card-note">该区间暂无记录</div>'}</div>
-        <p class="card-note">可切换日 / 周 / 月 / 6个月 / 年，或左右翻动区间，查看不同时间段的${escapeHtml(meta.label)}；数据点与记录都能打开当次完整测量。</p>`;
+        <p class="card-note">${trendInfo && trendInfo.all ? `参考范围来自华为运动健康 App 身体数据页：<b>${escapeHtml(trendInfo.all)}</b>。面板单位 kg，官方界面按斤显示（1 kg = 2 斤）。<br>` : ""}可切换日 / 周 / 月 / 6个月 / 年，或左右翻动区间，查看不同时间段的${escapeHtml(meta.label)}；数据点与记录都能打开当次完整测量。</p>`;
       bodySheetUpdate(dialog, `${meta.label}趋势`, `${windowLabel} · ${points.length} 个数据点`, html, () => closeBodySheet());
 
       bindBodySheetWindow(dialog, payload,
@@ -6875,12 +6922,17 @@
       // underneath, clearly labelled so the two are never confused or averaged.
       const bandNote = c.key === "basal_metabolism_kcal" && Number.isFinite(Number(data.band_bmr_latest))
         ? `<span class="body-metric-band-note">手环 ${fmtNum(data.band_bmr_latest, 0)}</span>` : "";
+      const refInfo = isText ? null : bodyRefInfo(c.ref, meta.digits, meta.unit);
+      const refPill = refInfo ? bodyRefPillHtml(c.ref, meta.digits, meta.unit) : "";
+      const refLine = refInfo && refInfo.normal
+        ? `<span class="body-metric-ref">标准 ${escapeHtml(refInfo.normal)}</span>` : "";
       return `<button type="button" class="body-metric-card body-tone-${meta.tone}" data-body-metric="${escapeHtml(c.key)}" aria-label="查看${escapeHtml(meta.label)}趋势">
-        <span class="body-metric-label">${escapeHtml(meta.label)}</span>
+        <span class="body-metric-label">${escapeHtml(meta.label)} ${refPill}</span>
         <span class="body-metric-value${isText ? " is-text" : ""}">${isText ? escapeHtml(String(c.value ?? "—")) : fmtNum(c.value, meta.digits)}<small>${escapeHtml(meta.unit)}</small></span>
         <span class="body-metric-foot">${foot}</span>
         ${bandNote}
         ${isText ? "" : bodySparkline(series[c.key], meta.tone)}
+        ${refLine}
       </button>`;
     }).join("");
     // The page list stays scannable: newest 10 weigh-ins, with the rest folded
