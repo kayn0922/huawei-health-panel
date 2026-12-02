@@ -2577,12 +2577,15 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
                 # auto-scaled axis, so median-filter the two form channels.
                 ps = detail["posture_series"]
                 if len(ps) >= 7:
-                    for key, nd in (("gct_ms", 0), ("vo_cm", 2)):
+                    for key, nd in (("gct_ms", 0), ("vo_cm", 2), ("gtb_left", 2)):
                         vals = [p[key] for p in ps]
                         if all(v is not None for v in vals):
                             sm = _median_smooth([float(v) for v in vals], 3)
                             for p, v in zip(ps, sm):
                                 p[key] = int(round(v)) if nd == 0 else round(v, nd)
+                    for p in ps:
+                        if p.get("gtb_left") is not None:
+                            p["gtb_right"] = round(100.0 - p["gtb_left"], 2)
         except Exception:
             pass
 
