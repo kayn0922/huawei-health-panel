@@ -3659,6 +3659,10 @@
     const details = (data.details || []).filter(row => Number.isFinite(Number(row.value)));
     const points = samples.slice(-120);
     const latest = points.at(-1);
+    const latestDetail = details.at(-1);
+    // The daily sample is stamped at 00:00; the official card shows the actual
+    // weigh-in time, so prefer the newest measurement when available.
+    const evaluationTime = latestDetail?.time || latest?.time;
     const latestRisk = liverRisk(latest?.value);
     const dateLabel = time => new Date(time).toLocaleString("zh-CN", { hour12: false });
     const shortDate = time => new Date(time).toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
@@ -3667,11 +3671,15 @@
       10 + 300 * index / Math.max(points.length - 1, 1), y(row.value),
     ]);
     const paths = plot.map(([x, py]) => x.toFixed(1) + "," + py.toFixed(1)).join(" ");
-    const recent = samples.filter(row => row.time > Date.now() - 90 * 86400000);
+    // "最近 3 个月" in the official app is a calendar-style window; 92 days
+    // keeps the measurement count aligned with its displayed 3-month total.
+    const statsStart = Date.now() - 92 * 86400000;
+    const recent = samples.filter(row => row.time > statsStart);
     const levels = recent.map(row => Number(row.value));
     const low = levels.length ? Math.min(...levels) : null;
     const high = levels.length ? Math.max(...levels) : null;
-    const measureCount = recent.reduce((sum, row) => sum + (Number(row.count) || 0), 0);
+    const recentDetails = details.filter(row => row.time > statsStart);
+    const measureCount = recentDetails.length || recent.reduce((sum, row) => sum + (Number(row.count) || 0), 0);
     const rows = details.slice(-12).reverse().map(row => `
       <div class="kv-row"><span class="kv-k">${escapeHtml(dateLabel(row.time))}</span><span class="kv-v">
         ${fmtNum(row.value, 1)} 级 <span style="color:${liverRisk(row.value).color}">${liverRisk(row.value).label}</span>
@@ -3683,7 +3691,7 @@
       <div class="section-head"><h2>最新评估</h2></div>
       <div class="card apple-chart-card liver-risk-card">
         ${latest ? `<div class="scrub-main-row"><strong class="scrub-value" style="color:${latestRisk.color}">${fmtNum(latest.value, 1)}</strong><span class="scrub-unit">级 · ${latestRisk.label}</span></div>
-        <p class="card-note">${escapeHtml(dateLabel(latest.time))}${Number(latest.count) > 0 ? ` · 当日 ${fmtNum(latest.count, 0)} 次测量` : ""}</p>
+        <p class="card-note">${escapeHtml(dateLabel(evaluationTime))}${Number(latest.count) > 0 ? ` · 当日 ${fmtNum(latest.count, 0)} 次测量` : ""}</p>
         <div class="liver-risk-bar"><span class="liver-pointer" style="left:${Math.max(1, Math.min(99, Number(latest.value) * 10))}%"></span></div>
         <div class="liver-risk-legend"><span>低风险 0–3.9</span><span>中风险 4–6.9</span><span>高风险 7–10</span></div>`
         : '<p class="card-note">暂无肝脏脂肪评估结果</p>'}
