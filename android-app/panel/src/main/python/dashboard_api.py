@@ -26,6 +26,34 @@ def _clamp(val: Any, lo: int, hi: int, default: int) -> int:
     return max(lo, min(hi, v))
 
 
+def _safe_float(val: Any, default: float | None = None) -> float | None:
+    """Convert a raw value to float, tolerating Huawei's "-" / "" placeholders.
+
+    Huawei Health writes '-' into split fields (shr=avg HR, sc=steps) when a
+    split has no reading for that metric. A bare float() on those raises
+    ValueError and takes the whole insights payload down with it.
+    """
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    text = str(val).strip()
+    if not text or text in {"-", "--", "null", "None", "N/A"}:
+        return default
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float_or(val: Any, fallback: float) -> float:
+    """Same as _safe_float but never returns None."""
+    out = _safe_float(val, None)
+    return fallback if out is None else out
+
+
 def _avg(vals: list[float | int | None], ndigits: int = 2) -> float | None:
     clean = [float(v) for v in vals if v is not None]
     if not clean:
@@ -1331,9 +1359,9 @@ def _compute_workout_biomechanics(
     is_cycling = sport_id in (259, 260) or ("骑" in sport_name)
     is_swimming = sport_id in (262, 266) or ("泳" in sport_name)
 
-    dur_s = float(row.get("duration_s") or 0)
-    dist_m = float(row.get("distance_m") or 0)
-    hr_avg = float(row.get("hr_avg") or 0)
+    dur_s = _safe_float_or(row.get("duration_s"), 0.0)
+    dist_m = _safe_float_or(row.get("distance_m"), 0.0)
+    hr_avg = _safe_float_or(row.get("hr_avg"), 0.0)
     if hr_avg <= 30 and hr_samples:
         hr_avg = sum(v for _, v in hr_samples) / len(hr_samples)
     if dur_s < 180 or dist_m < 300 or hr_avg <= 30:
@@ -1364,7 +1392,11 @@ def _compute_workout_biomechanics(
                 for idx in range(1, len(pts_seg)):
                     sd += _haversine_m(pts_seg[idx - 1][1], pts_seg[idx - 1][2], pts_seg[idx][1], pts_seg[idx][2])
                 dt_min = (int(pts_seg[-1][0]) - int(pts_seg[0][0])) / 60000.0
-                hrs = [float(p[4]) for p in pts_seg if len(p) > 4 and p[4] is not None and float(p[4]) > 35]
+                hrs = [
+                    hv
+                    for hv in (_safe_float(p[4]) for p in pts_seg if len(p) > 4)
+                    if hv is not None and hv > 35
+                ]
                 if not hrs and hr_samples:
                     s_t, e_t = int(pts_seg[0][0]), int(pts_seg[-1][0])
                     hrs = [hv for ts, hv in hr_samples if s_t <= ts <= e_t]
@@ -1385,14 +1417,26 @@ def _compute_workout_biomechanics(
     # Fallback: Splits halves when GPS HR track wasn't embedded
     if decoupling_pct is None and len(splits) >= 2:
         min_split_sd = 2500.0 if is_swimming else 25000.0
-        full_sp = [s for s in splits if float(s.get("sp") or 0) > 0 and float(s.get("sd") or 0) >= min_split_sd]
+        full_sp = [
+            s
+            for s in splits
+            if _safe_float_or(s.get("sp"), 0.0) > 0 and _safe_float_or(s.get("sd"), 0.0) >= min_split_sd
+        ]
         if len(full_sp) >= 2:
             mid_i = len(full_sp) // 2
             sp1, sp2 = full_sp[:mid_i], full_sp[mid_i:]
 
             def _sp_stats(grp: list[dict[str, Any]]) -> tuple[float | None, float | None]:
-                paces = [float(x["sp"]) for x in grp]
-                hrs = [float(x["shr"]) for x in grp if x.get("shr") and float(x["shr"]) > 35]
+                # shr may be "-" when a split has no HR reading -> skip it instead
+                # of raising and killing the whole insights payload.
+                paces = [p for p in (_safe_float(x.get("sp")) for x in grp) if p is not None]
+                hrs = [
+                    h
+                    for h in (_safe_float(x.get("shr")) for x in grp)
+                    if h is not None and h > 35
+                ]
+                if not paces:
+                    return None, 0
                 avg_p = sum(paces) / len(paces)
                 spd_m_min = (1000.0 / avg_p) * 60.0 if avg_p > 0 else 0
                 if not hrs or spd_m_min <= 0:
@@ -1453,7 +1497,9 @@ def _compute_workout_biomechanics(
     drift_rows: list[dict[str, Any]] = []
 
     def _add_drift(items: list[dict[str, Any]], key: str, label: str, unit: str, digits: int, lower_better: bool | None) -> None:
-        vals = [float(x[key]) for x in items if x.get(key) is not None]
+        # Series values come straight from the watch track tags, where a missing
+        # sample is stored as "-" -> skip those instead of raising.
+        vals = [v for v in (_safe_float(x.get(key)) for x in items) if v is not None]
         if len(vals) < 6:
             return
         k = max(2, len(vals) // 3)
@@ -1893,9 +1939,11 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
 
     ef_series: list[dict[str, Any]] = []
     for idx, w in enumerate(recent_pool):
-        dur_s = float(w["duration_s"])
-        dist_m = float(w["distance_m"])
-        hr_v = float(w["hr_avg"])
+        dur_s = _safe_float_or(w.get("duration_s"), 0.0)
+        dist_m = _safe_float_or(w.get("distance_m"), 0.0)
+        hr_v = _safe_float_or(w.get("hr_avg"), 0.0)
+        if dur_s <= 0 or dist_m <= 0 or hr_v <= 0:
+            continue
         ef_val = round((dist_m / (dur_s / 60.0)) / hr_v, 2)
         dec_pct: float | None = None
         if idx >= len(recent_pool) - 18 and (w.get("track_points_gz") or w.get("splits_json")):
@@ -1911,7 +1959,11 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
                     sp_list = json.loads(w["splits_json"])
                 except Exception:
                     sp_list = []
-            bm = _compute_workout_biomechanics(w, raw_pts, [], [], [], sp_list)
+            try:
+                bm = _compute_workout_biomechanics(w, raw_pts, [], [], [], sp_list)
+            except Exception:
+                # One malformed workout must not take down the whole insights page.
+                bm = None
             if bm:
                 dec_pct = bm.get("decoupling_pct")
         ef_series.append({
@@ -1925,7 +1977,7 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
             "hr_avg": round(hr_v, 0),
             "ef": ef_val,
             "decoupling_pct": dec_pct,
-            "gct_ms": round(float(w["avg_gct_ms"]), 0) if w.get("avg_gct_ms") else None,
+            "gct_ms": round(_safe_float_or(w.get("avg_gct_ms"), 0.0), 0) if w.get("avg_gct_ms") else None,
         })
 
     w30_cut = str(end_d - dt.timedelta(days=29))
@@ -2813,9 +2865,13 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
         if hit and abs(hit[0] - target) <= 15000:
             detail["recovery"].append({"target": seconds, "offset": round((hit[0]-end_ms)/1000), "hr": round(hit[1])})
 
-    detail["biomechanics"] = _compute_workout_biomechanics(
-        dict(row), raw_pts, hr_samples, detail["cadence_series"], detail["posture_series"], detail["splits"]
-    )
+    try:
+        detail["biomechanics"] = _compute_workout_biomechanics(
+            dict(row), raw_pts, hr_samples, detail["cadence_series"], detail["posture_series"], detail["splits"]
+        )
+    except Exception:
+        # Biomechanics are a bonus card; a malformed track must not break the page.
+        detail["biomechanics"] = None
     return detail
 
 
@@ -3819,14 +3875,31 @@ def get_metric_detail(
                     daily_body=average(days, "temp_avg"),
                     daily_wrist=average(days, "skin_temp_baseline_delta"),
                     daily_wrist_abs=average(days, "wrist_temp_avg"),
+                    # Tells the UI whether `wrist` holds an absolute skin temperature
+                    # (watch 体温 app) or a nightly baseline deviation.
+                    wrist_absolute=any(
+                        paired[key].get("wrist_temperature") is not None for key in paired
+                    ),
                 )
             else:
-                base_resp["temperature_points"] = [
-                    {"label": label, "tick": tick, "body": average(rows, "temp_avg"),
-                     "wrist": average(rows, "wrist_temp_avg"),
-                     "delta": average(rows, "skin_temp_baseline_delta")}
-                    for _, tick, label, rows in _group_period_slots(days, cur_start, anchor_end, sc)
-                ]
+                slots = []
+                has_absolute = False
+                for _, tick, label, rows in _group_period_slots(days, cur_start, anchor_end, sc):
+                    wrist_abs = average(rows, "wrist_temp_avg")
+                    delta = average(rows, "skin_temp_baseline_delta")
+                    if wrist_abs is not None:
+                        has_absolute = True
+                    slots.append({
+                        "label": label, "tick": tick,
+                        "body": average(rows, "temp_avg"),
+                        # Fall back to the nightly baseline deviation so the series
+                        # always has a value; `wrist_absolute` keeps the UI honest
+                        # about which kind of number it is drawing.
+                        "wrist": wrist_abs if wrist_abs is not None else delta,
+                        "delta": delta,
+                    })
+                base_resp["temperature_points"] = slots
+                base_resp["wrist_absolute"] = has_absolute
             base_resp["typical_band"] = _pct_band(prior_wrist) if len(prior_wrist) >= 5 else None
             return base_resp
 

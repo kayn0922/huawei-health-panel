@@ -7366,35 +7366,31 @@
   // 人体成分 donut — the four masses the scale reports, in the same order the
   // official app lists them (水分 → 蛋白质 → 脂肪量 → 骨盐量). They add up to the
   // measured weight, so the ring doubles as a sanity check on the import.
-  // Official illustrations from the Huawei Health body-data screens: the 3x3
-  // body-type matrix (fat level x skeletal muscle) and the body-shape figure.
-  // Highlight is driven by the scale's own classification code from the API.
+  // Body-type figures are the ORIGINAL images extracted from Huawei Health's
+  // resources.arsc (layout fragment_weight_body_data_body_type, id body_type_img_01..09).
+  // Each has a grey (off) and a blue highlighted (on) state, used as-is.
   function bodyClassificationHtml(classification) {
     const cls = classification || {};
     const typeLabel = cls.body_type?.label || "";
     const shapeLabel = cls.body_shape?.label || "";
-    const person = (active, wide) => `<svg viewBox="0 0 24 32" aria-hidden="true" style="width:22px;height:29px"><circle cx="12" cy="5.2" r="3" fill="${active ? "var(--apple-blue)" : "#B9BEC7"}"/><path d="M12 9.2c-3.2 0-${wide ? "6.4" : "5"} 1.6${wide ? "-6.4" : "-5"} 4.2l${wide ? "-1.2" : "-0.7"} 12.4h15.2l${wide ? "-1.2" : "-0.7"}-12.4c0-2.6-1.8-4.2-5-4.2Z" fill="${active ? "var(--apple-blue)" : "#B9BEC7"}"/></svg>`;
+    const img = (name, active) => `/static/bodyimg/${name}_${active ? "on" : "off"}.png`;
     const cells = [
-      ["隐性肥胖型", 0, 0, true], ["肥胖型", 1, 0, true], ["偏肌肉型", 2, 0, false],
-      ["运动不足型", 0, 1, false], ["标准型", 1, 1, false], ["标准肌肉型", 2, 1, false],
-      ["偏瘦型", 0, 2, false], ["偏瘦肌肉型", 1, 2, false], ["肌肉发达型", 2, 2, false],
+      ["隐性肥胖型", "hidden_obese"], ["肥胖型", "obese"], ["偏肌肉型", "muscular"],
+      ["运动不足型", "inactive"], ["标准型", "standard"], ["标准肌肉型", "standard_muscular"],
+      ["偏瘦型", "thin"], ["偏瘦肌肉型", "thin_muscular"], ["肌肉发达型", "muscle_developed"],
     ];
-    const grid = cells.map(([label, col, row, wide]) => {
+    const grid = cells.map(([label, name]) => {
       const active = label === typeLabel;
       return `<span class="body-type-cell${active ? " is-active" : ""}" title="${escapeHtml(label)}">
-        ${person(active, wide)}<small>${escapeHtml(label)}</small></span>`;
+        <img class="body-type-figure" src="${img(name, active)}" alt="${escapeHtml(label)}"><small>${escapeHtml(label)}</small></span>`;
     }).join("");
-    const figure = (label, area) => {
+    // Body-shape uses the same official figure set: even/standard, apple/obese, pear/inactive.
+    const shapeMap = { "匀称型": "standard", "苹果型": "obese", "梨型": "inactive" };
+    const figure = (label) => {
       const active = label === shapeLabel;
-      const color = active ? "var(--apple-blue)" : "#B9BEC7";
+      const name = shapeMap[label] || "standard";
       return `<span class="body-shape-item${active ? " is-active" : ""}">
-        <svg viewBox="0 0 44 76" aria-hidden="true">
-          <circle cx="22" cy="8" r="5.4" fill="${color}"/>
-          <path d="M15.5 14.5h13l2.5 6-1.5 18H14.5L13 20.5Z" fill="${color}" opacity=".9"/>
-          ${area === "belly" ? `<ellipse cx="22" cy="31" rx="9" ry="7.5" fill="${color}"/>` : ""}
-          <path d="M15 38h6l-1.4 27h-4.2l-1.9-23Zm8 0h6l1.5 23h-4.2Z" fill="${color}" opacity=".92"/>
-          ${area === "hips" ? `<path d="M12.5 38h19l2 12h-23Z" fill="${color}" opacity=".9"/>` : ""}
-        </svg><small>${escapeHtml(label)}</small></span>`;
+        <img class="body-shape-figure" src="${img(name, active)}" alt="${escapeHtml(label)}"><small>${escapeHtml(label)}</small></span>`;
     };
     return `<div class="section-head"><h2>身体类型与身体形态</h2><span>官方图示</span></div>
     <div class="body-class-grid">
@@ -7680,8 +7676,10 @@
     // A reading taken with the watch's 体温 app stores an absolute wrist temperature,
     // while the nightly figure is a deviation from the personal baseline. Both feed
     // the second series, so the card has to know which one it is drawing.
-    const wristAbsolute = values.some((point) => Number.isFinite(point.wrist))
-      || Number.isFinite(data.daily_wrist_abs);
+    const wristAbsolute = data.wrist_absolute === true
+      || (data.wrist_absolute === undefined
+        && (values.some((point) => Number.isFinite(point.wrist))
+          || Number.isFinite(data.daily_wrist_abs)));
     // Older periods only carry the nightly baseline delta; normalise it into `wrist`
     // so a single series renderer can draw either shape.
     if (!wristAbsolute) {
