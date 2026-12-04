@@ -6448,3 +6448,90 @@ dialog.body-detail-sheet.is-closing .body-sheet-surface { animation: bodySheetOu
   #more-theme-segmented { padding: 2px; gap: 1px; }
   #more-theme-segmented .seg-btn { padding: 5px 7px; font-size: 11px; }
 }
+
+/* -------------------------------------------------------------------------
+   身体数据页（华为健康样式）：顶部指标切换 + 圆环 + 分级图例 + 历史曲线
+   ------------------------------------------------------------------------- */
+.body-data-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 0 10px;
+  margin-bottom: 4px;
+}
+.body-data-tabs::-webkit-scrollbar { display: none; }
+.body-data-tab {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 14px;
+  padding: 8px 10px 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+  position: relative;
+  cursor: pointer;
+}
+.body-data-tab.is-active { color: var(--apple-teal, #30B0C7); font-weight: 600; }
+.body-data-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 10px; right: 10px; bottom: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--apple-teal, #30B0C7);
+}
+.body-gauge-card { padding: 14px 16px 18px; text-align: center; }
+.body-gauge-svg { width: 100%; max-width: 300px; height: auto; display: block; margin: 0 auto; }
+.body-gauge-value { fill: var(--text); font-size: 48px; font-weight: 300; letter-spacing: -.5px; }
+.body-gauge-unit { fill: var(--text-2); font-size: 15px; }
+.body-gauge-status { font-size: 16px; font-weight: 500; }
+.body-gauge-legend {
+  display: flex; flex-wrap: wrap; justify-content: center;
+  gap: 6px 14px; margin-top: 2px;
+}
+.body-gauge-legend-item {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--text-2); font-size: 12px;
+}
+.body-gauge-legend-item i { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.body-gauge-legend-item small { color: var(--text-3); font-size: 11px; }
+.body-history-card { padding: 12px 12px 8px; }
+.body-history-heading { margin: 0 0 4px; color: var(--text-2); font-size: 13px; }
+.body-history-svg { width: 100%; height: auto; display: block; }
+.body-history-axis { fill: var(--text-3); font-size: 9px; }
+.body-reading-card { padding: 14px 16px; }
+.body-reading-card p { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+.body-shape-hero { padding: 18px 16px 16px; text-align: center; }
+.body-shape-hero img { width: 132px; height: 132px; object-fit: contain; }
+.body-shape-hero img.body-shape-full { width: 150px; height: 210px; }
+.body-shape-hero strong { display: block; margin-top: 6px; color: var(--text-2); font-size: 14px; font-weight: 500; }
+.body-type-chart-card { padding: 16px 10px 12px; }
+.body-age-card { padding: 22px 16px; text-align: center; }
+.body-age-card span { display: block; color: var(--text-3); font-size: 13px; }
+.body-age-card strong { display: block; margin-top: 6px; font-size: 40px; font-weight: 300; }
+.body-age-card small { font-size: 16px; color: var(--text-2); margin-left: 4px; }
+
+/* 浏览页每项的显示开关 */
+.section-head-actions { display: inline-flex; align-items: center; gap: 8px; }
+.section-manage-btn {
+  border: 0; background: transparent; color: var(--apple-teal, #30B0C7);
+  font-size: 13px; padding: 4px 6px; cursor: pointer;
+}
+.browse-vis-toggle {
+  flex: 0 0 auto;
+  width: 46px; height: 28px; border-radius: 999px;
+  border: 0; padding: 3px; cursor: pointer;
+  background: var(--surface-3);
+  transition: background .18s ease;
+}
+.browse-vis-toggle::after {
+  content: ""; display: block; width: 22px; height: 22px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25);
+  transition: transform .18s ease;
+}
+.browse-vis-toggle[aria-pressed="true"] { background: #34C759; }
+.browse-vis-toggle[aria-pressed="true"]::after { transform: translateX(18px); }
+.grouped-row.is-hidden-in-browse { opacity: .42; }

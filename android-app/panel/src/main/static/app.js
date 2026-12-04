@@ -8,6 +8,8 @@
   let dayCache = null;
   let summaryRenderedRef = null;
   let browseRenderedRef = null;
+  const BROWSE_VISIBILITY_KEY = "hwh_browse_visibility";
+  let browseManageMode = false;
   let allHealthRenderedRef = null;
   let proInsightsRenderedRef = null;
   let proInsightsRenderedTab = "";
@@ -444,7 +446,7 @@
       const mode = localStorage.getItem("hwh_theme_mode");
       if (mode === "auto" || mode === "light" || mode === "dark") return mode;
     } catch (_) {}
-    return getTheme();
+    return "auto"; // 未选择时默认跟随系统外观
   }
 
   // WebView 的 prefers-color-scheme 可能停在被创建时的值（这台机器切系统深色后
@@ -556,7 +558,7 @@
     } catch (_) {}
     const meta = $("theme-color-meta");
     if (meta) meta.content = theme === "dark" ? "#000000" : "#F2F2F7";
-    syncNativeTheme(theme);
+    syncNativeTheme(pref);
     applyThemeLabels(pref, theme);
 
     document.querySelectorAll("#more-theme-segmented .seg-btn").forEach((b) => {
@@ -587,10 +589,9 @@
   }
 
   function applyThemeLabels(pref, theme) {
-    // 快捷按钮的文案描述"点一下会变成什么"：自动模式回到浅色，其余在浅/深之间切换。
-    const label = pref === "auto"
-      ? "自动外观"
-      : theme === "dark" ? "浅色外观" : "深色外观";
+    // 快捷按钮循环 浅色 → 自动 → 深色 → 浅色，文案说明下一次点击会切到什么。
+    const label = pref === "light" ? "自动外观"
+      : pref === "auto" ? "深色外观" : "浅色外观";
     const quick = $("sidebar-theme-label");
     if (quick) quick.textContent = label;
     const state = $("theme-mode-state");
@@ -602,9 +603,9 @@
   }
 
   function toggleTheme() {
-    // 自动模式下快捷按钮直接把用户带回显式选择，之后才在浅色 / 深色之间来回切，
-    // 这样点一下必然有可见变化，不会出现"点了没反应"的错觉。
-    applyTheme(getTheme() === "dark" ? "light" : "dark");
+    // 快捷按钮依次切换 浅色 → 自动（跟随系统）→ 深色 → 浅色。
+    const next = getThemeMode() === "light" ? "auto" : getThemeMode() === "auto" ? "dark" : "light";
+    applyTheme(next);
   }
 
   [$("sidebar-theme-btn"), $("mobile-theme-btn"), $("detail-theme-btn"), $("all-health-theme-btn"), $("pro-insights-theme-btn")].forEach((btn) => {
@@ -2802,6 +2803,7 @@
     research_pressure: { title: "血压相关研究", trend: "收缩压", unit: "mmHg", color: "var(--apple-red)" },
     research_sleep: { title: "睡眠呼吸暂停研究", trend: "整夜平均血氧", unit: "%", color: "var(--apple-indigo)" },
     research_liver: { title: "肝脏脂肪研究", trend: "肝脏脂肪等级", unit: "级", color: "var(--apple-orange)" },
+    research_fatty_liver: { title: "脂肪肝研究", trend: "脂肪肝风险等级", unit: "级", color: "var(--apple-orange)" },
   };
 
   document.querySelectorAll("[data-research-icon]").forEach(icon => {
@@ -2815,9 +2817,12 @@
   });
 
   document.querySelectorAll("#tab-browse button[data-metric^='research_']").forEach(button => {
-    button.addEventListener("click", () =>
-      openMetricDetail(button.dataset.metric, { fromTab: "browse" }, button));
+    button.addEventListener("click", (event) => {
+      if (event.target.closest("[data-vis-toggle]") || browseManageMode) return;
+      openMetricDetail(button.dataset.metric, { fromTab: "browse" }, button);
+    });
   });
+  setupBrowseVisibilityControls();
 
   function renderSleepApneaDetail(body, data) {
     const levels = [
@@ -3790,7 +3795,7 @@
         ${levels.length ? `<div class="liver-stat-row"><span>近 3 个月</span><strong>${low === high ? fmtNum(low, 1) : `${fmtNum(low, 1)} – ${fmtNum(high, 1)}`} 级</strong><span>共 ${fmtNum(measureCount, 0)} 次测量</span></div>` : ""}
       </div>
       ${rows ? `<div class="section-head"><h2>测量明细</h2><span>最近 12 次</span></div><div class="card"><div class="kv-list">${rows}</div></div>` : ""}
-      <p class="card-note">数据来自华为创新研究「肝脏脂肪研究」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。本研究提供的测量数据和结果仅供参考，不作为医疗诊断依据。</p>
+      <p class="card-note">数据来自华为创新研究「${data.metric === "research_fatty_liver" ? "脂肪肝研究" : "肝脏脂肪研究"}」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。本研究提供的测量数据和结果仅供参考，不作为医疗诊断依据。</p>
     `;
   }
 
@@ -7180,6 +7185,284 @@
     });
   }
 
+  // Huawei Health "身体数据" layout: one metric per screen, a four-band gauge,
+  // the official result reading and (where the official app has one) a history
+  // chart. 身体类型 / 身体形态 / 身体年龄 deliberately have no history section.
+  const BODY_DATA_TABS = [
+    ["weight_kg", "体重"], ["bmi", "BMI"], ["body_fat_rate", "脂肪率"],
+    ["skeletal_muscle_mass_kg", "骨骼肌量"], ["visceral_fat_level", "内脏脂肪等级"],
+    ["asmi", "四肢骨骼肌指数"], ["waist_hip_ratio", "推测腰臀比"],
+    ["body_type", "身体类型"], ["body_shape", "身体形态"],
+    ["basal_metabolism_kcal", "基础代谢率"], ["moisture_rate", "水分率"],
+    ["bone_salt_kg", "骨盐量"], ["protein_rate", "蛋白质"],
+    ["fat_free_mass_kg", "去脂体重"], ["body_age", "身体年龄"],
+    ["heart_rate_bpm", "心率"], ["body_score", "身体得分"],
+  ];
+  const BODY_NO_HISTORY_KEYS = new Set(["body_type", "body_shape", "body_age"]);
+  // The official app reports masses in 斤 while the panel stores kg.
+  const BODY_MASS_KEYS = new Set([
+    "weight_kg", "skeletal_muscle_mass_kg", "bone_salt_kg", "protein_mass_kg",
+    "fat_free_mass_kg", "muscle_mass_kg", "body_fat_mass_kg", "moisture_kg",
+  ]);
+  const BODY_MASS_DIGITS = {
+    weight_kg: 1, skeletal_muscle_mass_kg: 1, bone_salt_kg: 2,
+    protein_mass_kg: 1, fat_free_mass_kg: 1, muscle_mass_kg: 1,
+    body_fat_mass_kg: 1, moisture_kg: 1,
+  };
+  const BODY_READINGS = {
+    weight_kg: "基于目前身材状态，保持理想体重有助于身体机能正常运转，维持最佳代谢状态。",
+    bmi: "长期处于超重状态会增加心血管系统负担和膝关节负荷，影响身体机能，增加患病风险。建议减少高热量、高脂肪食物的摄入，增加有氧运动和力量训练，控制体重在标准范围。",
+    body_fat_rate: "体脂率过高会增加心血管疾病和代谢异常风险；过低则可能影响正常生理功能。建议均衡饮食并配合有氧运动与力量训练。",
+    skeletal_muscle_mass_kg: "骨骼肌量偏低会影响基础代谢与身体稳定性。建议保证优质蛋白摄入，并进行规律的力量训练。",
+    visceral_fat_level: "较多的内脏脂肪会增加脂肪肝风险，可能影响呼吸系统、消化系统、心血管系统等系统功能。建议吃七分细嚼慢咽，减少碳酸饮料摄入，避免过量饮食。同时减少久坐，避免腹部脂肪堆积。",
+    asmi: "适量的四肢骨骼肌对控制肢体运动、增强关节稳固性具有重要作用，也有助于体态匀称、维持身体功能平衡。请维持均衡饮食，避免油炸类高脂肪食物摄入。有氧运动和力量训练交叉进行，运动时间选择下午 4–7 点为最佳，尽量在晚上 9 点之前。",
+    waist_hip_ratio: "您的腰围和臀围比值属于正常范围。建议继续坚持适量的有氧运动维持身材。",
+    basal_metabolism_kcal: "基础代谢率是指人体在单位时间内所消耗的能量，反映人体代谢活跃程度。保持均衡饮食，每周进行至少 3 次锻炼，对于维持身材、塑造完美体形具有重要意义。",
+    moisture_rate: "身体水分含量标准，适当的水分含量对于维持细胞形态和生理功能具有重要意义。请保证每天至少 1500 毫升的饮水量（白开水、淡茶、花草茶等），以维持细胞正常渗透压和体内酸碱平衡。",
+    bone_salt_kg: "骨盐量偏高，体内无机盐维持在正常水平是生物体进行正常生命活动的必要条件。日常饮食中的钙质来源即可满足您的需求，无需额外服用钙补充剂。另外，多食用新鲜蔬菜、适量晒太阳有助于钙质吸收。",
+    protein_rate: "蛋白质含量较低，会使肌肉消瘦，易于出现免疫力下降、贫血，甚至水肿。建议增加鱼、肉、蛋、奶、大豆等富含蛋白质的食物。避免单一品种食物摄入，注重动物、植物性蛋白质搭配食用。",
+    fat_free_mass_kg: "适量去脂体重对维持人体正常新陈代谢和关节健康具有重要意义。请保持良好的饮食习惯，每周至少 3 次有氧运动（慢跑、骑车等），每次不少于 30 分钟。",
+    heart_rate_bpm: "您的心率正常，心率是最直接反映健康的标志，也是各器官系统以及整个身体正常运行的保证。",
+    body_age: "身体年龄是根据脂肪、骨骼肌等指标综合评价身体总体健康水平在人群中的位置；身体年龄越接近青年则表征健康状况越好。",
+    body_score: "身体得分综合反映体脂秤各项测量结果，分数越高代表身体状态越好。",
+    body_type: "您的身材匀称，肌肉和脂肪含量都很适中。美观的身形，让您让人多有气质。保持膳食多样性和营养元素均衡摄入，坚持适量运动，有助于保持体形。",
+    body_shape: "坚持有氧运动，有助于保持匀称身材。身体形态是指根据脂肪在身体各部位的分布，给出的体型的形象表达；脂肪分布均匀 – 匀称型，脂肪在腹部堆积 – 苹果型，脂肪在大腿堆积 – 梨型。苹果型有更高的中心型肥胖或隐性肥胖风险。",
+  };
+  const BODY_TYPE_NAMES = {
+    "隐性肥胖型": "hidden_obese", "肥胖型": "obese", "偏肌肉型": "muscular",
+    "运动不足型": "inactive", "标准型": "standard", "标准肌肉型": "standard_muscular",
+    "偏瘦型": "thin", "偏瘦肌肉型": "thin_muscular", "肌肉发达型": "muscle_developed",
+  };
+  const BODY_SHAPE_NAMES = { "匀称型": "even", "苹果型": "apple", "梨型": "pear" };
+
+  function bodyDataValue(data, key) {
+    const card = (data.cards || []).find((c) => c.key === key);
+    if (card && card.value != null) return card.value;
+    const pts = data.series?.[key] || [];
+    return pts.length ? pts[pts.length - 1].value : (data.latest_record?.[key] ?? null);
+  }
+
+  function bodyDisplayNumber(key, raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return { text: "—", unit: "", digits: 0 };
+    const meta = BODY_METRIC_STYLES[key] || {};
+    if (BODY_MASS_KEYS.has(key)) {
+      return { text: fmtNum(n * 2, BODY_MASS_DIGITS[key] || 1), unit: "斤", digits: BODY_MASS_DIGITS[key] || 1 };
+    }
+    const unit = key === "basal_metabolism_kcal" ? "千卡/日"
+      : key === "heart_rate_bpm" ? "次/分钟"
+      : key === "asmi" ? "kg/m²"
+      : meta.unit || "";
+    return { text: fmtNum(n, Number.isInteger(meta.digits) ? meta.digits : 1), unit, digits: meta.digits ?? 1 };
+  }
+
+  function bodyGaugeHtml(key, raw, ref) {
+    const shown = bodyDisplayNumber(key, raw);
+    const bands = ref?.bands || [];
+    const value = Number(raw);
+    const colors = ["#4C9EFF", "#34C759", "#34C759", "#FF9F0A", "#FF3B30"];
+    const arcStart = -145, arcEnd = 145;
+    const polar = (deg, r = 94) => [120 + r * Math.sin(deg * Math.PI / 180), 112 - r * Math.cos(deg * Math.PI / 180)];
+    const arc = (a0, a1, r = 94) => {
+      const [x0, y0] = polar(a0, r), [x1, y1] = polar(a1, r);
+      return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+    };
+    let arcs = "";
+    let pointerDeg = 0;
+    if (bands.length && Number.isFinite(value)) {
+      const cuts = bands.slice(0, -1).map((b) => b.hi).filter(Number.isFinite);
+      let domainMin, domainMax;
+      if (cuts.length >= 2) {
+        domainMin = cuts[0] - (cuts[1] - cuts[0]) * 0.8;
+        domainMax = cuts[cuts.length - 1] + (cuts[cuts.length - 1] - cuts[cuts.length - 2]) * 0.9;
+      } else if (cuts.length === 1) {
+        const w = Math.abs(cuts[0]) * 0.18 || 1;
+        domainMin = cuts[0] - w; domainMax = cuts[0] + w;
+      } else { domainMin = value * 0.6; domainMax = value * 1.4; }
+      if (domainMax <= domainMin) domainMax = domainMin + 1;
+      const deg = (v) => Math.max(arcStart, Math.min(arcEnd, arcStart + (v - domainMin) / (domainMax - domainMin) * (arcEnd - arcStart)));
+      pointerDeg = deg(value);
+      let prev = domainMin;
+      bands.forEach((band, i) => {
+        const next = i === bands.length - 1 ? domainMax
+          : Number.isFinite(band.hi) ? band.hi : prev + (domainMax - domainMin) / bands.length;
+        if (next > prev) {
+          arcs += `<path d="${arc(deg(prev) + 1, deg(next) - 1)}" fill="none" stroke="${colors[Math.min(i, colors.length - 1)]}" stroke-width="12" stroke-linecap="round"/>`;
+        }
+        prev = Math.max(prev, next);
+      });
+    }
+    const [px, py] = polar(pointerDeg, 94);
+    const tipA = polar(pointerDeg, 106), tipL = polar(pointerDeg - 3.4, 99), tipR = polar(pointerDeg + 3.4, 99);
+    const status = ref?.status || null;
+    const toneColor = status?.tone === "low" ? "#4C9EFF" : status?.tone === "ok" ? "#34C759"
+      : status?.tone === "high" ? "#FF9F0A" : status?.tone === "very" ? "#FF3B30" : "var(--text-2)";
+    const legend = bands.map((b, i) => {
+      const bandText = b.lo == null && b.hi == null ? ""
+        : b.lo == null ? `≤${bodyDisplayNumber(key, b.hi).text}`
+        : b.hi == null ? `≥${bodyDisplayNumber(key, b.lo).text}`
+        : `${bodyDisplayNumber(key, b.lo).text}–${bodyDisplayNumber(key, b.hi).text}`;
+      return `<span class="body-gauge-legend-item"><i style="background:${colors[Math.min(i, colors.length - 1)]}"></i>${escapeHtml(b.label)}${bandText ? `<small>${escapeHtml(bandText)}</small>` : ""}</span>`;
+    }).join("");
+    return `<div class="card apple-chart-card body-gauge-card">
+      <svg class="body-gauge-svg" viewBox="0 0 240 210" role="img" aria-label="${escapeHtml(BODY_METRIC_STYLES[key]?.label || key)}仪表">
+        <path d="${arc(arcStart, arcEnd)}" fill="none" stroke="var(--surface-3)" stroke-width="12" stroke-linecap="round"/>
+        ${arcs}
+        ${arcs && Number.isFinite(value) ? `<polygon points="${tipA[0].toFixed(1)},${tipA[1].toFixed(1)} ${tipL[0].toFixed(1)},${tipL[1].toFixed(1)} ${tipR[0].toFixed(1)},${tipR[1].toFixed(1)}" fill="var(--text)"/>` : ""}
+        <text x="120" y="106" text-anchor="middle" class="body-gauge-value">${escapeHtml(shown.text)}</text>
+        ${shown.unit ? `<text x="120" y="132" text-anchor="middle" class="body-gauge-unit">${escapeHtml(shown.unit)}</text>` : ""}
+        ${status ? `<text x="120" y="154" text-anchor="middle" class="body-gauge-status" fill="${toneColor}">${escapeHtml(status.label)}</text>` : ""}
+        <text x="${px.toFixed(1)}" y="${py.toFixed(1)}" opacity="0">·</text>
+      </svg>
+      ${legend ? `<div class="body-gauge-legend">${legend}</div>` : ""}
+    </div>`;
+  }
+
+  function bodyHistoryHtml(key, points, meta) {
+    const pts = (points || []).slice(-30).map((p) => ({ date: p.date, ...bodyDisplayNumber(key, p.value) }));
+    if (pts.length < 2) return '<div class="card apple-chart-card"><p class="card-note">本区间暂无历史记录</p></div>';
+    const vals = pts.map((p) => Number(p.text));
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const pad = Math.max((hi - lo) * 0.15, Math.abs(hi) * 0.005, 0.1);
+    const min = lo - pad, max = hi + pad;
+    const x0 = 40, x1 = 306, y0 = 14, y1 = 116;
+    const coords = pts.map((p, i) => [
+      x0 + (x1 - x0) * i / (pts.length - 1),
+      y1 - (Number(p.text) - min) / (max - min) * (y1 - y0),
+    ]);
+    const line = coords.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+    const area = `${line} L${x1} ${y1} L${x0} ${y1} Z`;
+    const grid = [0, 1, 2, 3].map((i) => {
+      const y = y1 - i * (y1 - y0) / 3;
+      const value = min + i * (max - min) / 3;
+      return `<line x1="${x0}" y1="${y.toFixed(1)}" x2="${x1}" y2="${y.toFixed(1)}" stroke="var(--border)"/>
+        <text x="${x0 - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" class="body-history-axis">${fmtNum(value, meta.digits)}</text>`;
+    }).join("");
+    const last = pts[pts.length - 1];
+    const short = (d) => String(d || "").slice(5).replace("-", "/");
+    return `<div class="card apple-chart-card body-history-card">
+      <p class="body-history-heading">${escapeHtml(last.date || "")} 日均 ${escapeHtml(last.text)} ${escapeHtml(last.unit)}</p>
+      <svg class="body-history-svg" viewBox="0 0 320 140" role="img" aria-label="历史数据">
+        <defs><linearGradient id="bodyHistFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#30B0C7" stop-opacity=".30"/><stop offset="1" stop-color="#30B0C7" stop-opacity="0"/></linearGradient></defs>
+        ${grid}<path d="${area}" fill="url(#bodyHistFill)"/><path d="${line}" fill="none" stroke="#30B0C7" stroke-width="2" stroke-linejoin="round"/>
+        ${coords.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i === coords.length - 1 ? 4 : 2.6}" fill="var(--surface-solid)" stroke="#30B0C7" stroke-width="2"/>`).join("")}
+        <text x="${x0}" y="134" class="body-history-axis">${escapeHtml(short(pts[0].date))}</text>
+        <text x="${x1}" y="134" text-anchor="end" class="body-history-axis">${escapeHtml(short(last.date))}</text>
+      </svg>
+    </div>`;
+  }
+
+  function bodyTypeTabHtml(data) {
+    const cls = data.classification || {};
+    const card = (data.cards || []).find((c) => c.key === "body_type");
+    const label = cls.body_type?.label || card?.value || "—";
+    const name = BODY_TYPE_NAMES[label] || "standard";
+    const img = (n, active) => `/static/bodyimg/${n}_${active ? "on" : "off"}.png`;
+    const cells = Object.entries(BODY_TYPE_NAMES).map(([text, key]) => {
+      const active = text === label;
+      return `<span class="body-type-cell${active ? " is-active" : ""}" title="${escapeHtml(text)}">
+        <img class="body-type-figure" src="${img(key, active)}" alt="${escapeHtml(text)}"><small>${escapeHtml(text)}</small></span>`;
+    }).join("");
+    return `<div class="card apple-chart-card body-shape-hero">
+      <img src="${img(name, true)}" alt="${escapeHtml(label)}"><strong>${escapeHtml(label)}</strong>
+    </div>
+    <div class="section-head"><h2>身体类型解读</h2></div>
+    <div class="card apple-chart-card body-type-chart-card">
+      <div class="body-type-chart">
+        <span class="body-type-y">脂<br>肪<br>率<br><b>高</b></span>
+        <div class="body-type-grid">${cells}</div>
+        <span class="body-type-y">低</span>
+      </div>
+      <div class="body-type-x"><span>骨骼肌量 低</span><i></i><span>高</span></div>
+    </div>
+    <div class="section-head"><h2>结果解读</h2></div>
+    <div class="card body-reading-card"><p>${escapeHtml(BODY_READINGS.body_type)}</p></div>`;
+  }
+
+  function bodyShapeTabHtml(data) {
+    const cls = data.classification || {};
+    const card = (data.cards || []).find((c) => c.key === "body_shape");
+    const label = cls.body_shape?.label || card?.value || "—";
+    const name = BODY_SHAPE_NAMES[label] || "even";
+    return `<div class="card apple-chart-card body-shape-hero">
+      <img class="body-shape-full" src="/static/bodyimg/body_shape_${name}.svg" alt="${escapeHtml(label)}"><strong>${escapeHtml(label)}</strong>
+    </div>
+    <div class="section-head"><h2>结果解读</h2></div>
+    <div class="card body-reading-card"><p>${escapeHtml(BODY_READINGS.body_shape)}</p></div>`;
+  }
+
+  function renderBodyDataDetail(body, data) {
+    if (!data || data.empty) {
+      body.innerHTML = '<div class="card"><div class="card-note">暂无身体测量数据。请在华为运动健康中使用体脂秤测量后重新同步。</div></div>';
+      return;
+    }
+    const state = detailState || {};
+    const selected = state.bodyDataTab && BODY_DATA_TABS.some(([k]) => k === state.bodyDataTab)
+      ? state.bodyDataTab : "weight_kg";
+    const tabs = BODY_DATA_TABS.map(([key, label]) =>
+      `<button type="button" class="body-data-tab${key === selected ? " is-active" : ""}" data-body-data-tab="${key}" aria-pressed="${key === selected}">${escapeHtml(label)}</button>`).join("");
+    const meta = bodyMetricMeta(selected, (data.cards || []).find((c) => c.key === selected));
+    const raw = bodyDataValue(data, selected);
+    let content = "";
+    if (selected === "body_type") content = bodyTypeTabHtml(data);
+    else if (selected === "body_shape") content = bodyShapeTabHtml(data);
+    else if (selected === "body_age") {
+      const shown = bodyDisplayNumber(selected, raw);
+      content = `<div class="card apple-chart-card body-age-card"><span>身体年龄</span><strong>${escapeHtml(shown.text)}<small>${escapeHtml(shown.unit)}</small></strong></div>
+        <div class="section-head"><h2>关于身体年龄</h2></div>
+        <div class="card body-reading-card"><p>${escapeHtml(BODY_READINGS.body_age)}</p></div>`;
+    } else {
+      let ref = data.reference?.[selected] || null;
+      if (selected === "weight_kg" && !ref) {
+        // The official weight gauge uses the same four bands as BMI, converted
+        // to 斤 with this user's height (weight standards are height-dependent).
+        const h = Number(bodyDataValue(data, "height_cm"));
+        const w = Number(raw);
+        if (Number.isFinite(h) && h > 80 && Number.isFinite(w)) {
+          const band = (label, lo, hi, tone) => ({
+            label, lo: lo == null ? null : lo * Math.pow(h / 100, 2),
+            hi: hi == null ? null : hi * Math.pow(h / 100, 2), tone,
+          });
+          const bands = [
+            band("偏低", null, 18.4, "low"), band("标准", 18.5, 23.9, "ok"),
+            band("超重", 24.0, 27.9, "high"), band("肥胖", 28.0, null, "very"),
+          ];
+          const status = bands.find((b) => (b.lo == null || w >= b.lo) && (b.hi == null || w <= b.hi));
+          ref = { bands, status: status ? { label: status.label, tone: status.tone } : null };
+        }
+      }
+      content = bodyGaugeHtml(selected, raw, ref);
+      if (!BODY_NO_HISTORY_KEYS.has(selected)) {
+        content += `<div class="section-head"><h2>历史数据</h2><span>${escapeHtml(meta.label)}</span></div>`
+          + bodyHistoryHtml(selected, data.series?.[selected], meta);
+      }
+      if (selected === "weight_kg") {
+        const height = Number(bodyDataValue(data, "height_cm"));
+        const ideal = Number.isFinite(height) && height > 80 ? Math.round(Math.pow(height / 100, 2) * 22 * 2 * 10) / 10 : null;
+        content += `<div class="section-head"><h2>理想体重</h2></div>
+          <div class="card body-reading-card"><p>${ideal ? `基于目前身材状态，您的理想体重为 ${fmtNum(ideal, 1)} 斤。` : "暂无身高数据，无法计算理想体重。"}保持理想体重，有助于身体机能正常运转，维持最佳代谢状态。</p></div>`;
+      }
+      if (selected === "body_fat_rate" || selected === "skeletal_muscle_mass_kg") {
+        content += `<div class="section-head"><h2>${selected === "body_fat_rate" ? "脂肪分布" : "骨骼肌分布"}</h2></div>
+          <div class="card apple-chart-card body-silhouette-card">${bodySilhouetteHtml(data.segments, selected === "body_fat_rate" ? "fat" : "muscle")}</div>`;
+      }
+      content += `<div class="section-head"><h2>结果解读</h2></div>
+        <div class="card body-reading-card"><p>${escapeHtml(BODY_READINGS[selected] || "该指标暂无结果解读。")}</p></div>`;
+    }
+    body.innerHTML = `<div class="body-data-page">
+      <div class="body-data-tabs" role="tablist" aria-label="身体数据指标">${tabs}</div>
+      <div class="body-data-content">${content}</div>
+      <p class="card-note">数据来自华为体脂秤，经本机数据库同步；结果仅供参考，不作为医疗诊断依据。</p>
+    </div>`;
+    body.querySelectorAll("[data-body-data-tab]").forEach((btn) => {
+      btn.onclick = () => {
+        if (detailState) detailState.bodyDataTab = btn.dataset.bodyDataTab;
+        renderBodyDataDetail(body, data);
+        body.querySelector(".body-data-tabs")?.scrollTo({ left: btn.offsetLeft - 40, behavior: "smooth" });
+      };
+    });
+  }
+
   function renderBodyDetail(body, data) {
     if (!data || data.empty) {
       body.innerHTML = '<div class="card"><div class="card-note">暂无身体测量数据。请在华为运动健康中使用体脂秤测量后重新同步。</div></div>';
@@ -8548,6 +8831,7 @@
     if (RESEARCH_PANELS[data?.metric]) {
       if (data.metric === "research_sleep") renderSleepApneaDetail(body, data);
       else if (data.metric === "research_heart") renderHeartResearchDetail(body, data);
+      else if (data.metric === "research_liver" || data.metric === "research_fatty_liver") renderLiverResearchDetail(body, data);
       else renderResearchDetail(body, data);
       appendResearchSections(body, data);
       return;
@@ -8565,7 +8849,7 @@
     }
     if (data?.metric === "body") {
       body.dataset.mountedMetric = data.metric;
-      renderBodyDetail(body, data);
+      renderBodyDataDetail(body, data);
       return;
     }
     if (!data || data.empty) {
@@ -10591,13 +10875,92 @@
 
   }
 
+  function browseVisibility() {
+    try { return JSON.parse(localStorage.getItem(BROWSE_VISIBILITY_KEY) || "{}") || {}; }
+    catch (_) { return {}; }
+  }
+
+  function isBrowseItemVisible(metric) {
+    return browseVisibility()[metric] !== false;
+  }
+
+  function setBrowseItemVisible(metric, visible) {
+    const all = browseVisibility();
+    if (visible) delete all[metric];
+    else all[metric] = false;
+    try { localStorage.setItem(BROWSE_VISIBILITY_KEY, JSON.stringify(all)); } catch (_) {}
+  }
+
+  function browseVisToggleHtml(metric, visible) {
+    return `<span class="browse-vis-toggle" role="switch" tabindex="0" aria-label="显示此项" aria-pressed="${visible}" data-vis-toggle="${escapeHtml(metric)}"></span>`;
+  }
+
+  function bindBrowseVisToggle(root, metric, onChange) {
+    const el = root.querySelector(`[data-vis-toggle="${CSS.escape(metric)}"]`);
+    if (!el) return;
+    const flip = () => {
+      const next = el.getAttribute("aria-pressed") !== "true";
+      el.setAttribute("aria-pressed", String(next));
+      setBrowseItemVisible(metric, next);
+      if (onChange) onChange();
+    };
+    el.onclick = (event) => { event.stopPropagation(); flip(); };
+    el.onkeydown = (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); flip(); }
+    };
+  }
+
+  function syncBrowseResearchVisibility() {
+    document.querySelectorAll("#tab-browse button[data-metric^='research_']").forEach((row) => {
+      const metric = row.dataset.metric;
+      const visible = isBrowseItemVisible(metric);
+      row.hidden = !browseManageMode && !visible;
+      row.classList.toggle("is-hidden-in-browse", browseManageMode && !visible);
+      const right = row.querySelector(".grouped-val")?.parentElement || row;
+      let toggle = row.querySelector("[data-vis-toggle]");
+      if (browseManageMode) {
+        if (!toggle) {
+          toggle = document.createElement("span");
+          toggle.className = "browse-vis-toggle";
+          toggle.setAttribute("role", "switch");
+          toggle.tabIndex = 0;
+          toggle.setAttribute("aria-label", "显示此项");
+          right.appendChild(toggle);
+        }
+        toggle.setAttribute("aria-pressed", String(visible));
+        toggle.dataset.visToggle = metric;
+        bindBrowseVisToggle(row, metric, () => {
+          const now = isBrowseItemVisible(metric);
+          row.classList.toggle("is-hidden-in-browse", !now);
+          toggle.setAttribute("aria-pressed", String(now));
+        });
+      } else if (toggle) {
+        toggle.remove();
+      }
+    });
+  }
+
+  function setupBrowseVisibilityControls() {
+    const categories = $("browse-categories-manage-btn");
+    const research = $("browse-research-manage-btn");
+    const refresh = () => {
+      if (categories) categories.textContent = browseManageMode ? "完成" : "管理显示";
+      if (research) research.textContent = browseManageMode ? "完成" : "管理显示";
+      if (browseRenderedRef) renderBrowseCategories(browseRenderedRef);
+      syncBrowseResearchVisibility();
+    };
+    if (categories) categories.onclick = () => { browseManageMode = !browseManageMode; refresh(); };
+    if (research) research.onclick = () => { browseManageMode = !browseManageMode; refresh(); };
+    syncBrowseResearchVisibility();
+  }
+
   function renderBrowseCategories(data) {
     const box = $("browse-categories");
     if (!box || !data) return;
     if (!restoringNavigation) $("tab-browse")?.classList.remove("no-anim-replay");
-    const items = getBrowseMetricItems(data);
+    const items = getBrowseMetricItems(data).filter((item) => browseManageMode || isBrowseItemVisible(item.metric));
     const row = (item) => `
-      <button class="grouped-row" data-metric="${item.metric}" data-scope="${item.scope}" type="button">
+      <button class="grouped-row${browseManageMode && !isBrowseItemVisible(item.metric) ? " is-hidden-in-browse" : ""}" data-metric="${item.metric}" data-scope="${item.scope}" type="button">
         <div class="grouped-row-left">
           <div class="cat-icon-box" style="background:${item.bg};color:${item.color}">
             ${appleCategoryIconSvg(item.metric)}
@@ -10605,15 +10968,23 @@
           <div class="grouped-title">${escapeHtml(item.title)}</div>
         </div>
         <div class="grouped-row-right">
-          <div class="grouped-val">${escapeHtml(item.val)} ›</div>
+          ${browseManageMode ? browseVisToggleHtml(item.metric, isBrowseItemVisible(item.metric))
+            : `<div class="grouped-val">${escapeHtml(item.val)} ›</div>`}
         </div>
       </button>`;
     box.innerHTML = items.map(row).join("");
 
     box.querySelectorAll(".grouped-row").forEach((b) => {
-      b.addEventListener("click", () => {
+      b.addEventListener("click", (event) => {
+        if (event.target.closest("[data-vis-toggle]")) return;
+        if (browseManageMode) return;
         openMetricDetail(b.dataset.metric, { scope: b.dataset.scope, fromTab: "browse" }, b);
       });
+      if (browseManageMode) {
+        bindBrowseVisToggle(b, b.dataset.metric, () => {
+          b.classList.toggle("is-hidden-in-browse", !isBrowseItemVisible(b.dataset.metric));
+        });
+      }
     });
     browseRenderedRef = data;
   }

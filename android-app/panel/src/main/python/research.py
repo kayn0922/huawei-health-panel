@@ -17,7 +17,11 @@ PROJECTS = {
 }
 
 
-METRICS = (*PROJECTS.values(), "research_sleep", "research_vascular", "research_plateau", "research_pressure", "research_liver")
+METRICS = (*PROJECTS.values(), "research_sleep", "research_vascular", "research_plateau", "research_pressure", "research_liver", "research_fatty_liver")
+
+# The same on-device liver-fat study is presented both under its original
+# "肝脏脂肪研究" name and the user-facing "脂肪肝研究" entry.
+ALIASES = {"research_fatty_liver": "research_liver"}
 
 
 def _open(path):
@@ -199,12 +203,13 @@ def extract_sleep_apnea(db):
 def get_research(database, metric, section=None, offset=0):
     if metric not in METRICS:
         raise KeyError(metric)
+    source_metric = ALIASES.get(metric, metric)
     snapshot = Path(database).with_name("research-summary.json")
     data = {"reports": [], "samples": []}
     if snapshot.is_file():
-        data.update(json.loads(snapshot.read_text(encoding="utf-8")).get(metric, {}))
+        data.update(json.loads(snapshot.read_text(encoding="utf-8")).get(source_metric, {}))
     from research_archive import read_imported
-    data = read_imported(database, metric, data)
+    data = read_imported(database, source_metric, data)
     if metric == "research_breath":
         data.pop("respiratory_v2", None)
     if metric == "research_sleep":

@@ -36,7 +36,7 @@
       try {
         // 主题偏好: light / dark / auto（跟随系统）。hwh_theme 存的是解析后的实际主题，
         // 供不支持 matchMedia 的旧 WebView 和不关心偏好的样式读取。
-        var mode = localStorage.getItem("hwh_theme_mode") || localStorage.getItem("hwh_theme") || "light";
+        var mode = localStorage.getItem("hwh_theme_mode") || localStorage.getItem("hwh_theme") || "auto";
         var t = mode;
         if (mode === "auto") {
           t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
@@ -51,7 +51,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" href="/icon.png?v=1">
   <link rel="stylesheet" href="/static/dashboard-glass.css?v=1">
-  <link rel="stylesheet" href="/static/style.css?v=99">
+  <link rel="stylesheet" href="/static/style.css?v=100">
   <link rel="stylesheet" href="/static/vendor/leaflet.css">
 </head>
 <body>
@@ -357,11 +357,17 @@
 
         <div class="section-head" style="margin-top:6px;">
           <h2>健康类别</h2>
+          <div class="section-head-actions">
+            <button id="browse-categories-manage-btn" class="section-manage-btn" type="button">管理显示</button>
+          </div>
         </div>
         <div id="browse-categories" class="card grouped-card"></div>
 
         <div class="section-head">
           <h2 id="browse-research-title">华为创新研究</h2>
+          <div class="section-head-actions">
+            <button id="browse-research-manage-btn" class="section-manage-btn" type="button">管理显示</button>
+          </div>
         </div>
         <section class="card grouped-card" aria-labelledby="browse-research-title">
           <button type="button" class="grouped-row" data-metric="research_heart"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="heart_rate" aria-hidden="true" style="color:var(--apple-red);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">心脏健康研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
@@ -371,6 +377,7 @@
           <button type="button" class="grouped-row" data-metric="research_plateau"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="spo2" aria-hidden="true" style="color:var(--apple-indigo);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">高原血氧研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
           <button type="button" class="grouped-row" data-metric="research_pressure"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="vascular" aria-hidden="true" style="color:var(--apple-indigo);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">血压相关研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
           <button type="button" class="grouped-row" data-metric="research_liver"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="liver" aria-hidden="true" style="color:var(--apple-orange);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">肝脏脂肪研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
+          <button type="button" class="grouped-row" data-metric="research_fatty_liver"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="liver" aria-hidden="true" style="color:var(--apple-orange);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">脂肪肝研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
         </section>
 
         <div class="section-head">
@@ -639,6 +646,6 @@
 
   <script src="/static/vendor/leaflet.js"></script>
   <script defer src="/static/dashboard-glass.js?v=15"></script>
-  <script src="/static/app.js?v=121"></script>
+  <script src="/static/app.js?v=122"></script>
 </body>
 </html>
