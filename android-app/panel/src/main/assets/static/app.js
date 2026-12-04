@@ -7439,7 +7439,6 @@
           ${delta}
         </div>
         ${metric.status_label ? `<span class="bc-tone bc-${metric.status_tone}">${escapeHtml(metric.status_label)}</span>` : ""}
-        <span class="bc-metric-chevron" aria-hidden="true">›</span>
       </button>`;
   }
 
@@ -7908,8 +7907,8 @@
         prev = Math.max(prev, next);
       });
     }
-    const [px, py] = polar(pointerDeg, 80);
-    const tipA = polar(pointerDeg, 80), tipL = polar(pointerDeg - 4.2, 88), tipR = polar(pointerDeg + 4.2, 88);
+    // 指针整体位于圆环内，尖端朝外指向彩色圆环。
+    const tipA = polar(pointerDeg, 87), tipL = polar(pointerDeg - 4.2, 76), tipR = polar(pointerDeg + 4.2, 76);
     const status = ref?.status || null;
     const toneColor = status?.tone === "low" ? "#4C9EFF" : status?.tone === "ok" ? "#34C759"
       : status?.tone === "high" ? "#FF9F0A" : status?.tone === "very" ? "#FF3B30" : "var(--text-2)";
