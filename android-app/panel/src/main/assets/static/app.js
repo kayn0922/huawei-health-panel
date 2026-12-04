@@ -7260,7 +7260,8 @@
     const shown = bodyDisplayNumber(key, raw);
     const bands = ref?.bands || [];
     const value = Number(raw);
-    const colors = ["#4C9EFF", "#34C759", "#34C759", "#FF9F0A", "#FF3B30"];
+    const bandColor = (tone) => tone === "low" ? "#4C9EFF"
+      : tone === "high" ? "#FF9F0A" : tone === "very" ? "#FF3B30" : "#34C759";
     const arcStart = -145, arcEnd = 145;
     const polar = (deg, r = 94) => [120 + r * Math.sin(deg * Math.PI / 180), 112 - r * Math.cos(deg * Math.PI / 180)];
     const arc = (a0, a1, r = 94) => {
@@ -7287,7 +7288,7 @@
         const next = i === bands.length - 1 ? domainMax
           : Number.isFinite(band.hi) ? band.hi : prev + (domainMax - domainMin) / bands.length;
         if (next > prev) {
-          arcs += `<path d="${arc(deg(prev) + 1, deg(next) - 1)}" fill="none" stroke="${colors[Math.min(i, colors.length - 1)]}" stroke-width="12" stroke-linecap="round"/>`;
+          arcs += `<path d="${arc(deg(prev) + 1, deg(next) - 1)}" fill="none" stroke="${bandColor(band.tone)}" stroke-width="12" stroke-linecap="round"/>`;
         }
         prev = Math.max(prev, next);
       });
@@ -7302,7 +7303,7 @@
         : b.lo == null ? `≤${bodyDisplayNumber(key, b.hi).text}`
         : b.hi == null ? `≥${bodyDisplayNumber(key, b.lo).text}`
         : `${bodyDisplayNumber(key, b.lo).text}–${bodyDisplayNumber(key, b.hi).text}`;
-      return `<span class="body-gauge-legend-item"><i style="background:${colors[Math.min(i, colors.length - 1)]}"></i>${escapeHtml(b.label)}${bandText ? `<small>${escapeHtml(bandText)}</small>` : ""}</span>`;
+      return `<span class="body-gauge-legend-item"><i style="background:${bandColor(b.tone)}"></i>${escapeHtml(b.label)}${bandText ? `<small>${escapeHtml(bandText)}</small>` : ""}</span>`;
     }).join("");
     return `<div class="card apple-chart-card body-gauge-card">
       <svg class="body-gauge-svg" viewBox="0 0 240 210" role="img" aria-label="${escapeHtml(BODY_METRIC_STYLES[key]?.label || key)}仪表">
