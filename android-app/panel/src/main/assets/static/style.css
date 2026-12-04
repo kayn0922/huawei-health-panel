@@ -6471,3 +6471,156 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
   .bc-comp-body { grid-template-columns: minmax(100px, 152px) minmax(160px, 320px); justify-content: center; }
   .bc-peer-label { font-size: 13px; }
 }
+
+
+/* ===== Huawei-style body detail CSS (ported) ===== */
+/* Official body-type matrix / body-shape illustration */
+.body-class-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.body-class-card { padding: 12px 10px 10px; min-width: 0; }
+.body-class-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text-1); display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
+.body-class-title span { color: var(--apple-blue); font-weight: 700; font-size: 12px; }
+.body-type-chart { display: flex; align-items: stretch; gap: 4px; justify-content: center; }
+.body-type-y { display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 9px; line-height: 1.25; color: var(--text-3); }
+.body-type-y b { color: #FF9500; }
+.body-type-grid { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); gap: 4px 2px; }
+.body-type-cell { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 0; border-radius: 8px; background: var(--surface-2); }
+.body-type-cell.is-active { background: color-mix(in srgb, var(--apple-blue) 14%, transparent); outline: 1px solid color-mix(in srgb, var(--apple-blue) 35%, transparent); }
+.body-type-cell small { font-size: 8px; line-height: 1.15; color: var(--text-2); text-align: center; white-space: nowrap; }
+.body-type-cell.is-active small { color: var(--apple-blue); font-weight: 700; }
+.body-type-figure { width: 40px; height: 40px; object-fit: contain; display: block; }
+.body-type-x { display: flex; align-items: center; gap: 5px; margin: 6px 0 2px; font-size: 9px; color: var(--text-3); }
+.body-type-x i { flex: 1; height: 5px; border-radius: 3px; background: linear-gradient(90deg, #4A9BF5, #34C759, #EAB620, #FF3B30); }
+.body-shape-row { display: flex; justify-content: space-around; align-items: flex-end; min-height: 108px; }
+.body-shape-item { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 6px; border-radius: 10px; }
+.body-shape-item.is-active { background: color-mix(in srgb, var(--apple-blue) 12%, transparent); }
+.body-shape-item svg { width: 40px; height: 68px; }
+.body-shape-figure { width: 68px; height: 68px; object-fit: contain; display: block; }
+.body-shape-item small { font-size: 10px; color: var(--text-2); }
+.body-shape-item.is-active small { color: var(--apple-blue); font-weight: 700; }
+
+
+/* -------------------------------------------------------------------------
+   身体数据页（华为健康样式）：顶部指标切换 + 圆环 + 分级图例 + 历史曲线
+   ------------------------------------------------------------------------- */
+.body-data-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 0 10px;
+  margin-bottom: 4px;
+}
+.body-data-tabs::-webkit-scrollbar { display: none; }
+.body-data-tab {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 14px;
+  padding: 8px 10px 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+  position: relative;
+  cursor: pointer;
+}
+.body-data-tab.is-active { color: var(--apple-teal, #30B0C7); font-weight: 600; }
+.body-data-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 10px; right: 10px; bottom: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--apple-teal, #30B0C7);
+}
+.body-gauge-card { padding: 14px 16px 18px; text-align: center; }
+.body-gauge-svg { width: 100%; max-width: 300px; height: auto; display: block; margin: 0 auto; }
+.body-gauge-value { fill: var(--text); font-size: 48px; font-weight: 300; letter-spacing: -.5px; }
+.body-gauge-unit { fill: var(--text-2); font-size: 15px; }
+.body-gauge-status { font-size: 16px; font-weight: 500; }
+.body-gauge-legend {
+  display: flex; flex-wrap: wrap; justify-content: center;
+  gap: 6px 14px; margin-top: 2px;
+}
+.body-gauge-legend-item {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--text-2); font-size: 12px;
+}
+.body-gauge-legend-item i { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.body-gauge-legend-item small { color: var(--text-3); font-size: 11px; }
+.body-history-card { padding: 12px 12px 8px; }
+.body-history-heading { margin: 0 0 4px; color: var(--text-2); font-size: 13px; }
+.body-history-svg { width: 100%; height: auto; display: block; }
+.body-history-axis { fill: var(--text-3); font-size: 9px; }
+.body-reading-card { padding: 14px 16px; }
+.body-reading-card p { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+.body-shape-hero { padding: 18px 16px 16px; text-align: center; }
+.body-shape-hero img { width: 132px; height: 132px; object-fit: contain; }
+.body-shape-hero img.body-shape-full { width: 150px; height: 210px; }
+.body-shape-hero strong { display: block; margin-top: 6px; color: var(--text-2); font-size: 14px; font-weight: 500; }
+.body-type-chart-card { padding: 16px 10px 12px; }
+.body-age-card { padding: 22px 16px; text-align: center; }
+.body-age-card span { display: block; color: var(--text-3); font-size: 13px; }
+.body-age-card strong { display: block; margin-top: 6px; font-size: 40px; font-weight: 300; }
+.body-age-card small { font-size: 16px; color: var(--text-2); margin-left: 4px; }
+/* ===== end body detail CSS ===== */
+
+/* ===== browse visibility CSS (ported) ===== */
+
+/* 浏览页每项的显示开关 */
+.section-head-actions { display: inline-flex; align-items: center; gap: 8px; }
+.section-manage-btn {
+  border: 0; background: transparent; color: var(--apple-teal, #30B0C7);
+  font-size: 13px; padding: 4px 6px; cursor: pointer;
+}
+.browse-vis-toggle {
+  flex: 0 0 auto;
+  width: 46px; height: 28px; border-radius: 999px;
+  border: 0; padding: 3px; cursor: pointer;
+  background: var(--surface-3);
+  transition: background .18s ease;
+}
+.browse-vis-toggle::after {
+  content: ""; display: block; width: 22px; height: 22px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25);
+  transition: transform .18s ease;
+}
+.browse-vis-toggle[aria-pressed="true"] { background: #34C759; }
+.browse-vis-toggle[aria-pressed="true"]::after { transform: translateX(18px); }
+.grouped-row.is-hidden-in-browse { opacity: .42; }
+
+/* ===== workout training-effect CSS (ported) ===== */
+
+/* Workout training-effect gauges */
+.wo-te-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wo-te-gauges {
+  display: flex;
+  gap: 26px;
+  align-items: flex-start;
+}
+
+.wo-te-gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 78px;
+}
+
+.wo-te-ring {
+  width: 64px;
+  height: 64px;
+}
+
+.wo-te-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.wo-te-rows .kv-row:first-child {

@@ -1,0 +1,107 @@
+name: Build Health Panel APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/v111-clean-base
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: feature/v111-clean-base
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python 3.12 (Chaquopy buildPython)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Android SDK command-line tools
+        run: |
+          set -e
+          export ANDROID_HOME="$RUNNER_TEMP/android-sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          cd "$ANDROID_HOME/cmdline-tools"
+          curl -sSL -o cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip"
+          unzip -q cmdline-tools.zip
+          mv cmdline-tools latest
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          sdkmanager --version
+
+      - name: Accept licenses and install SDK packages
+        run: |
+          set -e
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          echo "=== available 37.x platform packages ==="
+          sdkmanager --list | grep -E 'platforms;android-37' || true
+          sdkmanager --verbose \
+            "platform-tools" \
+            "platforms;android-37.1" \
+            "build-tools;37.0.0" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358"
+
+      - name: Verify NDK clang for arm64
+        run: |
+          set -e
+          CLANG="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang"
+          test -x "$CLANG" && "$CLANG" --version | head -1
+
+      - name: Grant Gradle wrapper execute permission
+        working-directory: android-app
+        run: chmod +x ./gradlew
+
+      - name: Build panel debug APK
+        working-directory: android-app
+        run: |
+          set -e
+          ./gradlew :panel:assembleDebug --no-daemon --stacktrace
+
+      - name: Locate and name APK
+        id: apk
+        run: |
+          set -e
+          APK=$(find android-app/panel/build/outputs/apk -name '*.apk' -type f | head -1)
+          test -n "$APK" && test -f "$APK"
+          NAME="health-panel-debug.apk"
+          cp "$APK" "$RUNNER_TEMP/$NAME"
+          echo "path=$RUNNER_TEMP/$NAME" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          ls -lh "$RUNNER_TEMP/$NAME"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: health-panel-apk
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish APK to rolling release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh release view build-latest > /dev/null 2>&1 || \
+            gh release create build-latest --title "Latest build" --notes "Automated debug build of feature/v111-clean-base"
+          gh release upload build-latest "${{ steps.apk.outputs.path }}" --clobber

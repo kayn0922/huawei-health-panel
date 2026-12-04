@@ -375,3 +375,205 @@ def get_body_composition_detail(db_path, start_ms=None, limit=60):
         "segments": _segments(record), "peer_comparison": _peer_comparison(record),
         "trend_history": trend, "total_count": total,
     }
+
+
+# ---------------------------------------------------------------------------
+# Huawei-style body detail projection.
+#
+# The vanilla v1.1.1 dashboard renders body measurements as a single "身体测量数据"
+# page. The Huawei Health look (horizontal metric tabs, four-band gauge + needle,
+# segmented history, body type/shape illustrations) consumes a different payload
+# shape: cards / series / reference / classification / segments.  Rather than
+# re-implement the queries, project the existing detail payload into that shape.
+# ---------------------------------------------------------------------------
+
+# Official four-band reference ranges. (label, low, high, tone)
+HUAWEI_REFERENCE_BANDS = {
+    "bmi": (
+        ("偏低", None, 18.4, "low"), ("标准", 18.5, 23.9, "ok"),
+        ("超重", 24.0, 27.9, "high"), ("肥胖", 28.0, None, "very"),
+    ),
+    "body_fat_rate": (
+        ("偏低", None, 9.9, "low"), ("标准", 10.0, 20.0, "ok"),
+        ("偏高", 20.1, 25.0, "high"), ("过高", 25.1, None, "very"),
+    ),
+    "skeletal_muscle_mass_kg": (
+        ("偏低", None, 26.75, "low"), ("标准", 26.8, 36.3, "ok"),
+        ("较多", 36.35, None, "high"),
+    ),
+    "visceral_fat_level": (
+        ("标准(健康)", None, 4.9, "ok"), ("标准(临界)", 5.0, 9.9, "ok"),
+        ("偏高", 10.0, 14.9, "high"), ("过高", 15.0, None, "very"),
+    ),
+    "asmi": (
+        ("偏低", None, 7.0, "low"), ("标准", 7.1, 8.6, "ok"),
+        ("较高", 8.7, None, "high"),
+    ),
+    "waist_hip_ratio": (
+        ("正常", None, 0.89, "ok"), ("偏高", 0.90, None, "high"),
+    ),
+    "basal_metabolism_kcal": (
+        ("偏低", None, 1653.9, "low"), ("标准", 1654.0, 1858.0, "ok"),
+        ("较高", 1858.1, None, "high"),
+    ),
+    "moisture_rate": (
+        ("偏低", None, 47.1, "low"), ("标准", 47.2, 70.0, "ok"),
+        ("偏高", 70.1, None, "high"),
+    ),
+    "bone_salt_kg": (
+        ("偏低", None, 2.545, "low"), ("标准", 2.55, 3.05, "ok"),
+        ("较多", 3.055, None, "high"),
+    ),
+    "protein_rate": (
+        ("偏低", None, 18.5, "low"), ("标准", 18.6, 24.9, "ok"),
+        ("较高", 25.0, None, "high"),
+    ),
+    "fat_free_mass_kg": (
+        ("偏低", None, 49.35, "low"), ("标准", 49.4, 66.5, "ok"),
+        ("较多", 66.55, None, "high"),
+    ),
+    "heart_rate_bpm": (
+        ("偏低", None, 54, "low"), ("正常", 55, 85, "ok"),
+        ("偏高", 86, 100, "high"), ("过高", 101, None, "very"),
+    ),
+}
+
+# v1.1.1 metric key -> Huawei projection key
+_HUAWEI_KEY_MAP = {
+    "bmi": "bmi",
+    "body_fat_pct": "body_fat_rate",
+    "skeletal_muscle_kg": "skeletal_muscle_mass_kg",
+    "visceral_fat": "visceral_fat_level",
+    "smi": "asmi",
+    "whr": "waist_hip_ratio",
+    "bmr_kcal": "basal_metabolism_kcal",
+    "water_pct": "moisture_rate",
+    "bone_salt_kg": "bone_salt_kg",
+    "protein_pct": "protein_rate",
+    "ffm_kg": "fat_free_mass_kg",
+    "body_age": "body_age",
+    "heart_rate": "heart_rate_bpm",
+    "body_type": "body_type",
+    "body_shape": "body_shape",
+    "weight_kg": "weight_kg",
+    "height_cm": "height_cm",
+}
+
+# Keys that use the raw weight-derived trend history (kg -> same key)
+_HUAWEI_TREND_KEYS = {
+    "weight_kg": "weight_kg",
+    "body_fat_pct": "body_fat_rate",
+    "skeletal_muscle_kg": "skeletal_muscle_mass_kg",
+}
+
+
+def _huawei_reference(key, value):
+    bands = HUAWEI_REFERENCE_BANDS.get(key)
+    if not bands or value is None:
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    status = None
+    for label, lo, hi, tone in bands:
+        if (lo is None or v >= lo) and (hi is None or v <= hi):
+            status = {"label": label, "tone": tone}
+            break
+    return {
+        "bands": [
+            {"label": label, "lo": lo, "hi": hi, "tone": tone}
+            for label, lo, hi, tone in bands
+        ],
+        "status": status,
+    }
+
+
+def get_body_huawei_detail(db_path, start_ms=None, limit=60):
+    """Project the v1.1.1 body detail payload into Huawei-style dashboard shape."""
+    detail = get_body_composition_detail(db_path, start_ms, limit)
+    if detail.get("empty"):
+        return detail
+
+    record = detail["record"]
+    metrics = {m["key"]: m for m in detail.get("metrics", [])}
+
+    cards = []
+    for src_key, dst_key in _HUAWEI_KEY_MAP.items():
+        metric = metrics.get(src_key)
+        if not metric:
+            continue
+        value = metric.get("display_value", metric.get("value"))
+        cards.append({
+            "key": dst_key, "label": metric["label"], "value": value,
+            "unit": metric.get("unit", ""), "digits": metric.get("digits", 1),
+            "status_label": metric.get("status_label"), "status_tone": metric.get("status_tone"),
+        })
+
+    # Extra derived fields the Huawei page shows that _metrics omits as cards.
+    def add_card(key, label, value, unit="", digits=2):
+        if value is not None:
+            cards.append({"key": key, "label": label, "value": value, "unit": unit, "digits": digits})
+
+    add_card("weight_kg", "体重", record.get("weight_kg"), "kg", 2)
+    add_card("height_cm", "身高", record.get("height_cm"), "cm", 1)
+    add_card("body_fat_mass_kg", "脂肪量", record.get("fat_mass_kg"), "kg", 2)
+    add_card("muscle_mass_kg", "肌肉量", record.get("muscle_mass_kg"), "kg", 2)
+    add_card("moisture_kg", "水分量", record.get("water_mass_kg"), "kg", 2)
+    add_card("protein_mass_kg", "蛋白质量", record.get("protein_mass_kg"), "kg", 2)
+    add_card("body_score", "身体得分", record.get("body_score"), "分", 0)
+
+    # Trend series: newest-first history from v1.1.1 -> oldest-first points with date.
+    trend = list(reversed(detail.get("trend_history", [])))
+    series = {}
+    for src_key, dst_key in _HUAWEI_TREND_KEYS.items():
+        pts = [
+            {"date": row.get("date"), "value": row.get(src_key)}
+            for row in trend if row.get(src_key) is not None
+        ]
+        if pts:
+            series[dst_key] = pts
+    # Also expose derived weight series on a few extra tabs for parity.
+    series["weight_kg"] = [
+        {"date": row.get("date"), "value": row.get("weight_kg")}
+        for row in trend if row.get("weight_kg") is not None
+    ]
+
+    reference = {}
+    card_values = {c["key"]: c["value"] for c in cards}
+    for key in HUAWEI_REFERENCE_BANDS:
+        ref = _huawei_reference(key, card_values.get(key))
+        if ref:
+            reference[key] = ref
+
+    # The ported Huawei front-end reads cls.body_type.label / cls.body_shape.label.
+    # Keep the numeric code too, mirroring the fork backend's classification shape.
+    def _cls(raw, table):
+        if raw is None:
+            return None
+        return {"code": raw, "label": table.get(raw, "")}
+    classification = {
+        "body_type": _cls(record.get("body_type"), BODY_TYPES),
+        "body_shape": _cls(record.get("body_shape"), BODY_SHAPES),
+    }
+
+    segments = detail.get("segments", {})
+
+    return {
+        **{k: v for k, v in detail.items() if k in (
+            "metric", "title", "empty", "total_count", "previous", "next_start_ms",
+            "history", "history_before",
+        )},
+        "empty": False,
+        "cards": cards,
+        "series": series,
+        "reference": reference,
+        "classification": classification,
+        "segments": {
+            "has_segmental": segments.get("has_segmental", False),
+            "fat": segments.get("fat", []),
+            "muscle": segments.get("muscle", []),
+        },
+        "latest_record": record,
+        "record": record,
+    }

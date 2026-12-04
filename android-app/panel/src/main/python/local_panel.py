@@ -11,7 +11,9 @@ import sqlite3
 from threading import RLock
 from urllib.parse import parse_qs
 
-from body_composition import get_body_composition_detail, get_body_composition_history
+from body_composition import (
+    get_body_composition_detail, get_body_composition_history, get_body_huawei_detail,
+)
 from dashboard_api import (
     export_workout_gpx, get_day_detail, get_metric_detail, get_overview, get_pro_insights,
     get_workout_detail_full, get_workouts_list,
@@ -25,7 +27,7 @@ import vascular_research as vascular
 import respiratory_research as respiratory
 from health_import import (
     extract_body_composition, extract_daily_summary, extract_devices, extract_ecg,
-    extract_sleep_sessions, extract_vitals, extract_workouts,
+    extract_sleep_sessions, extract_vitals, extract_workouts, WORKOUT_IMPORT_VERSION,
 )
 
 # _import_lock serializes background import_snapshot / clear_database calls;
@@ -166,6 +168,7 @@ def import_snapshot(
                         "last_synced_iso": now.isoformat(timespec="seconds"),
                         "last_mode": str(mode_label or "本机导入"),
                         "last_source_modified_ms": str(max_mod_ms),
+                        "workout_import_version": str(WORKOUT_IMPORT_VERSION),
                     }
                     if source_db_signature:
                         meta["source_db_signature"] = str(source_db_signature)
@@ -174,8 +177,21 @@ def import_snapshot(
                         body_since = min_mod_ms
                         if not target.execute("SELECT 1 FROM body_composition LIMIT 1").fetchone():
                             body_since = None
+                        # Workout detail streams only exist on rows written by the
+                        # new importer, so re-walk the whole history once on upgrade.
+                        try:
+                            row = target.execute(
+                                "SELECT value FROM sync_meta WHERE key='workout_import_version';"
+                            ).fetchone()
+                            workout_prev_version = int(row[0]) if row else 0
+                        except (sqlite3.Error, TypeError, ValueError):
+                            workout_prev_version = 0
+                        if workout_prev_version < WORKOUT_IMPORT_VERSION:
+                            wo_window, wo_min_mod = None, None
+                        else:
+                            wo_window, wo_min_mod = window_start_ms, min_mod_ms
                         workouts, workout_stats = extract_workouts(
-                            source_db, timezone, now_ms, True, window_start_ms, min_mod_ms
+                            source_db, timezone, now_ms, True, wo_window, wo_min_mod
                         )
                         upsert_batch(target, {"workouts": workouts})
                         upsert_batch(target, {
@@ -339,8 +355,11 @@ def request(database, path, query):
                 if arg("before") is not None:
                     return _reply(200, get_body_composition_history(database, int(arg("before")), limit))
                 record_id = arg("id")
+                selected_id = int(record_id) if record_id is not None else None
+                if arg("style") == "huawei":
+                    return _reply(200, get_body_huawei_detail(database, selected_id, limit))
                 return _reply(200, get_body_composition_detail(
-                    database, int(record_id) if record_id is not None else None, limit,
+                    database, selected_id, limit,
                 ))
             if path == "/api/v1/dashboard/insights":
                 return _reply(200, get_pro_insights(database))

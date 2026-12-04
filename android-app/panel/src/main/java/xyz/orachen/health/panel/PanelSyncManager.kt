@@ -13,6 +13,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.TimeZone
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 internal fun panelPython(context: Context): PyObject = synchronized(Python::class.java) {
     if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
@@ -248,7 +249,40 @@ internal object PanelSyncManager {
         }
     }
 
+    /**
+     * Wake the Huawei Research datacenter service without opening any UI. The service
+     * initialises the HealthKit subscription and its timer-driven sync when the panel
+     * pulls health data, so research databases are kept fresh in the background.
+     */
+    private fun wakeResearchDataService(context: Context) {
+        val packageName = "com.huawei.study.hiresearch"
+        try {
+            context.packageManager.getApplicationInfo(packageName, 0)
+        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+            return
+        }
+        val component = "$packageName/com.huawei.study.datacenter.HUAWEIResearchDataManagerService"
+        val command = "/system/bin/am start-foreground-service -n $component >/dev/null 2>&1"
+        val process = try {
+            ProcessBuilder("su", "-M", "-c", command)
+                .redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
+                .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
+                .start()
+        } catch (_: IOException) {
+            return
+        }
+        try {
+            process.outputStream.close()
+            process.waitFor(15, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
+
     private fun runSyncWorker(context: Context, forceRecoverKey: Boolean, trigger: SyncTrigger) {
+        wakeResearchDataService(context)
         val database = File(context.noBackupFilesDir, "panel.sqlite")
         val snapshotFile = File(context.noBackupFilesDir, "huawei-snapshot.db")
         val keyCache = KeyCache(context)

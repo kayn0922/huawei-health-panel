@@ -26,6 +26,31 @@ def _clamp(val: Any, lo: int, hi: int, default: int) -> int:
     return max(lo, min(hi, v))
 
 
+def _safe_float(val: Any, default: float | None = None) -> float | None:
+    """float() that tolerates Huawei's '-' / '' placeholders in split fields."""
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return default
+    if isinstance(val, (int, float)):
+        try:
+            return float(val)
+        except (TypeError, ValueError):
+            return default
+    text = str(val).strip()
+    if not text or text in ("-", "--", "N/A", "null", "None"):
+        return default
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float_or(val: Any, fallback: float) -> float:
+    out = _safe_float(val, None)
+    return fallback if out is None else out
+
+
 def _avg(vals: list[float | int | None], ndigits: int = 2) -> float | None:
     clean = [float(v) for v in vals if v is not None]
     if not clean:
@@ -75,7 +100,7 @@ def _calc_workout_load(w: dict[str, Any], dyn: dict[str, Any]) -> float:
     lp = dyn.get("training_load")
     if lp is not None and float(lp) > 0:
         return float(lp)
-    dur_min = float(w.get("duration_s") or 0) / 60.0
+    dur_min = _safe_float_or(w.get("duration_s"), 0.0) / 60.0
     if dur_min <= 0:
         return 0.0
     hr = float(w.get("hr_avg") or 130.0)
@@ -1269,9 +1294,9 @@ def _compute_weekly_coach(
     cur_wos = [w for w in workouts_rows if w_cur_start <= w["date"] <= latest_date]
     prev_wos = [w for w in workouts_rows if w_prev_start <= w["date"] <= w_prev_end]
 
-    dist_km = round(sum(float(w.get("distance_m") or 0) for w in cur_wos) / 1000.0, 1)
-    prev_dist_km = round(sum(float(w.get("distance_m") or 0) for w in prev_wos) / 1000.0, 1)
-    dur_min = round(sum(float(w.get("duration_s") or 0) for w in cur_wos) / 60.0, 0)
+    dist_km = round(sum(_safe_float_or(w.get("distance_m"), 0.0) for w in cur_wos) / 1000.0, 1)
+    prev_dist_km = round(sum(_safe_float_or(w.get("distance_m"), 0.0) for w in prev_wos) / 1000.0, 1)
+    dur_min = round(sum(_safe_float_or(w.get("duration_s"), 0.0) for w in cur_wos) / 60.0, 0)
     avg_slp = _avg([r.get("sleep_total_min") for r in cur_days], 0)
     avg_hrv = _avg([_pick_day_hrv(r) for r in cur_days], 1)
     avg_rhr = _avg([r.get("hr_rest") for r in cur_days], 1)
@@ -1552,9 +1577,9 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
     weekly_coach = _compute_weekly_coach(latest_date, all_days, all_workouts, tr_series, readiness)
 
     # 1. 80/20 Polarized Intensity Distribution (30d & 90d)
-    rhr_vals_30 = [float(r["hr_rest"]) for r in recent_30d if r.get("hr_rest") is not None]
+    rhr_vals_30 = [_safe_float_or(r["hr_rest"], 0.0) for r in recent_30d if r.get("hr_rest") is not None]
     rhr_ref = round(sum(rhr_vals_30) / len(rhr_vals_30), 1) if rhr_vals_30 else 60.0
-    max_hrs_all = [float(w["hr_max"]) for w in all_workouts if w.get("hr_max") is not None]
+    max_hrs_all = [_safe_float_or(w["hr_max"], 0.0) for w in all_workouts if w.get("hr_max") is not None]
     hrmax_ref = max([*(max_hrs_all or [188.0]), rhr_ref + 40.0, 175.0])
     hrr_ref = max(hrmax_ref - rhr_ref, 30.0)
 
@@ -1567,7 +1592,7 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
             if w.get("track_points_gz"):
                 try:
                     raw_pts = json.loads(gzip.decompress(w["track_points_gz"]).decode("utf-8"))
-                    hrs = [(int(p[0]), float(p[4])) for p in raw_pts if len(p) > 4 and p[4] is not None and float(p[4]) > 35]
+                    hrs = [(int(p[0]), _safe_float_or(p[4], 0.0)) for p in raw_pts if len(p) > 4 and p[4] is not None and _safe_float_or(p[4], 0.0) > 35]
                     if len(hrs) >= 5:
                         used_track = True
                         for i, (t_ms, hv) in enumerate(hrs):
@@ -1576,9 +1601,9 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
                 except Exception:
                     pass
             if not used_track:
-                dur_s = float(w.get("duration_s") or 0)
+                dur_s = _safe_float_or(w.get("duration_s"), 0.0)
                 if dur_s > 0:
-                    hr_val = float(w.get("hr_avg") or (rhr_ref + 0.62 * hrr_ref))
+                    hr_val = _safe_float_or(w.get("hr_avg"), rhr_ref + 0.62 * hrr_ref)
                     z_sec[_classify_hr_zone(hr_val, rhr_ref, hrr_ref)] += dur_s
 
         tot_s = max(sum(z_sec.values()), 1.0)
@@ -1648,9 +1673,9 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
         wlist = wos_by_date.get(ds, [])
         tr_d = tr_by_date.get(ds) or {}
         day_r = days_by_date.get(ds) or {}
-        load_v = float(tr_d.get("load") or 0.0)
-        dist_km = round(sum(float(w.get("distance_m") or 0) for w in wlist) / 1000.0, 2)
-        dur_m = round(sum(float(w.get("duration_s") or 0) for w in wlist) / 60.0, 0)
+        load_v = _safe_float_or(tr_d.get("load"), 0.0)
+        dist_km = round(sum(_safe_float_or(w.get("distance_m"), 0.0) for w in wlist) / 1000.0, 2)
+        dur_m = round(sum(_safe_float_or(w.get("duration_s"), 0.0) for w in wlist) / 60.0, 0)
         if wlist:
             active_days_yr += 1
             total_wos_yr += len(wlist)
@@ -1678,8 +1703,8 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
             "workouts": len(wlist),
             "distance_km": dist_km,
             "duration_min": int(dur_m),
-            "sleep_min": round(float(day_r["sleep_total_min"]), 0) if day_r.get("sleep_total_min") is not None else None,
-            "hrv": round(float(_pick_day_hrv(day_r)), 1) if _pick_day_hrv(day_r) is not None else None,
+            "sleep_min": round(_safe_float_or(day_r["sleep_total_min"], 0.0), 0) if day_r.get("sleep_total_min") is not None else None,
+            "hrv": round(_safe_float_or(_pick_day_hrv(day_r), 0.0), 1) if _pick_day_hrv(day_r) is not None else None,
         })
         cur_d += dt.timedelta(days=1)
 
@@ -1709,7 +1734,7 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
     for nr in all_nights:
         ds = str(nr["date"])
         prev = night_by_date.get(ds)
-        if not prev or float(nr.get("total_sleep_min") or 0) >= float(prev.get("total_sleep_min") or 0):
+        if not prev or _safe_float_or(nr.get("total_sleep_min"), 0.0) >= _safe_float_or(prev.get("total_sleep_min"), 0.0):
             night_by_date[ds] = nr
 
     recent_nights_30 = [n for n in all_nights if n["date"] >= str(end_d - dt.timedelta(days=29))]
@@ -1754,14 +1779,14 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
         ns = night_by_date.get(ds) or {}
         tot = r.get("sleep_total_min") if r.get("sleep_total_min") is not None else ns.get("total_sleep_min")
         if tot is not None:
-            delta_m = int(round(float(tot) - 480.0))
+            delta_m = int(round(_safe_float_or(tot, 0.0) - 480.0))
             cum_debt = max(0.0, cum_debt - delta_m)
         else:
             delta_m = None
         nightly_balance_14d.append({
             "date": ds,
             "tick": f"周{WEEKDAY_CN[d.weekday()]}",
-            "total_min": round(float(tot), 0) if tot is not None else None,
+            "total_min": round(_safe_float_or(tot, 0.0), 0) if tot is not None else None,
             "delta_min": delta_m,
             "cum_debt_min": int(round(cum_debt)),
         })
@@ -1798,7 +1823,7 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
         hrv_v = _pick_day_hrv(r)
         deep_v = r.get("sleep_deep_min") if r.get("sleep_deep_min") is not None else ns.get("deep_min")
         if hrv_v is not None or deep_v is not None:
-            bed_pairs.append((b_h, float(hrv_v) if hrv_v is not None else None, float(deep_v) if deep_v is not None else None))
+            bed_pairs.append((b_h, _safe_float_or(hrv_v, 0.0) if hrv_v is not None else None, _safe_float_or(deep_v, 0.0) if deep_v is not None else None))
 
     if len(bed_pairs) >= 12:
         med_bed = _median([x[0] for x in bed_pairs]) or 24.0
@@ -1830,11 +1855,11 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
     for ds, r in days_by_date.items():
         ns = night_by_date.get(ds) or {}
         d_m = r.get("sleep_deep_min") if r.get("sleep_deep_min") is not None else ns.get("deep_min")
-        if d_m is None or float(d_m) <= 0:
+        if d_m is None or _safe_float_or(d_m, 0.0) <= 0:
             continue
         prev_ds = str(dt.date.fromisoformat(ds) - dt.timedelta(days=1))
-        has_wo = any(float(w.get("duration_s") or 0) >= 600 for w in wos_by_date.get(prev_ds, []))
-        (wo_deep if has_wo else rest_deep).append(float(d_m))
+        has_wo = any(_safe_float_or(w.get("duration_s"), 0.0) >= 600 for w in wos_by_date.get(prev_ds, []))
+        (wo_deep if has_wo else rest_deep).append(_safe_float_or(d_m, 0.0))
     if len(wo_deep) >= 5 and len(rest_deep) >= 5:
         w_d = round(sum(wo_deep) / len(wo_deep), 0)
         r_d = round(sum(rest_deep) / len(rest_deep), 0)
@@ -1861,10 +1886,10 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
         tot_m = r.get("sleep_total_min")
         if tot_m is None:
             continue
-        if float(tot_m) >= 450:
-            good_rhr.append(float(r["hr_rest"]))
-        elif float(tot_m) < 400:
-            short_rhr.append(float(r["hr_rest"]))
+        if _safe_float_or(tot_m, 0.0) >= 450:
+            good_rhr.append(_safe_float_or(r["hr_rest"], 0.0))
+        elif _safe_float_or(tot_m, 0.0) < 400:
+            short_rhr.append(_safe_float_or(r["hr_rest"], 0.0))
     if len(good_rhr) >= 5 and len(short_rhr) >= 5:
         g_v = round(sum(good_rhr) / len(good_rhr), 1)
         s_v = round(sum(short_rhr) / len(short_rhr), 1)
@@ -1893,9 +1918,9 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
 
     ef_series: list[dict[str, Any]] = []
     for idx, w in enumerate(recent_pool):
-        dur_s = float(w["duration_s"])
-        dist_m = float(w["distance_m"])
-        hr_v = float(w["hr_avg"])
+        dur_s = _safe_float_or(w["duration_s"], 0.0)
+        dist_m = _safe_float_or(w["distance_m"], 0.0)
+        hr_v = _safe_float_or(w["hr_avg"], 0.0)
         ef_val = round((dist_m / (dur_s / 60.0)) / hr_v, 2)
         dec_pct: float | None = None
         if idx >= len(recent_pool) - 18 and (w.get("track_points_gz") or w.get("splits_json")):
@@ -1925,7 +1950,7 @@ def get_pro_insights(db_path: str | Path) -> dict[str, Any]:
             "hr_avg": round(hr_v, 0),
             "ef": ef_val,
             "decoupling_pct": dec_pct,
-            "gct_ms": round(float(w["avg_gct_ms"]), 0) if w.get("avg_gct_ms") else None,
+            "gct_ms": round(_safe_float_or(w["avg_gct_ms"], 0.0), 0) if w.get("avg_gct_ms") else None,
         })
 
     w30_cut = str(end_d - dt.timedelta(days=29))
@@ -2358,6 +2383,79 @@ def _classify_hr_zone(hr_val: float, rhr: float, hrr: float) -> int:
     return 5
 
 
+def _median_smooth(vals: list[float], half: int = 2) -> list[float]:
+    """Centred median filter used to tame sensor spikes in workout series."""
+    if len(vals) <= 2:
+        return list(vals)
+    out: list[float] = []
+    for i in range(len(vals)):
+        window = sorted(vals[max(0, i - half): i + half + 1])
+        out.append(window[len(window) // 2])
+    return out
+
+
+def _pace_series_from_distance(raw_dist: Any, start_ms: int) -> list[dict[str, Any]]:
+    """Turn the watch's cumulative-distance stream into a smoothed pace curve.
+
+    Works for treadmill / indoor sessions too, where no GPS track exists but the
+    device still logs one distance sample per second.
+    """
+    if not isinstance(raw_dist, list) or len(raw_dist) < 4:
+        return []
+    pts: list[tuple[float, float]] = []
+    for item in raw_dist:
+        if isinstance(item, (list, tuple)) and len(item) >= 2 and item[1] is not None:
+            try:
+                pts.append((float(item[0]), float(item[1])))
+            except (TypeError, ValueError):
+                continue
+    if len(pts) < 4:
+        return []
+    out: list[dict[str, Any]] = []
+    n = len(pts)
+    win = 6
+    paces: list[float] = []
+    for i in range(n):
+        j0, j1 = max(0, i - win), min(n - 1, i + win)
+        dd = pts[j1][1] - pts[j0][1]
+        dt_s = pts[j1][0] - pts[j0][0]
+        if dt_s <= 1.0 or dd < 2.0:
+            continue
+        speed = dd / dt_s
+        if speed <= 0.15:
+            continue
+        pace = 1000.0 / speed
+        if pace > 2400 or pace < 70:
+            continue
+        el = pts[i][0]
+        t_ms = start_ms + int(round(el * 1000))
+        paces.append(pace)
+        out.append({
+            "elapsed_s": round(el, 1),
+            "time": dt.datetime.fromtimestamp(t_ms / 1000.0, tz=TZ_PLUS8).strftime("%H:%M:%S"),
+            "dist_m": round(pts[i][1], 1),
+            "pace_s_per_km": round(pace, 1),
+            "speed_kmh": round(speed * 3.6, 2),
+        })
+    if out:
+        # Treadmill speed streams are noisy per second; a light median + average
+        # pass gives the same legible shape as the official app's curve.
+        smooth = _median_smooth(paces, 2)
+        for _ in range(1):
+            smooth = [
+                sum(smooth[max(0, i - 2): i + 3]) / len(smooth[max(0, i - 2): i + 3])
+                for i in range(len(smooth))
+            ]
+        for pt, pv in zip(out, smooth):
+            pt["pace_s_per_km"] = round(pv, 1)
+            pt["speed_kmh"] = round(3600.0 / pv, 2) if pv > 0 else pt["speed_kmh"]
+    if len(out) > 400:
+        step = len(out) / 400.0
+        out = [out[min(len(out) - 1, int(round(i * step)))] for i in range(400)]
+    return out
+
+
+
 def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: int = 400) -> dict[str, Any]:
     """Return complete workout details including splits, HR series/zones, pace-tagged GPS track, and running dynamics."""
     max_points = _clamp(max_points, 20, 1500, 400)
@@ -2419,6 +2517,12 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
         "gps_track": [],
         "hr_series": [],
         "hr_zones": [],
+        "hr_zone_source": "estimated",
+        "pace_series": [],
+        "power_series": [],
+        "power_stats": {},
+        "pace_zones": [],
+        "active_calories_kcal": None,
     }
     start_ms = int(row["start_ms"])
     if row["splits_json"]:
@@ -2426,18 +2530,49 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
             detail["splits"] = json.loads(row["splits_json"])
         except Exception:
             pass
+    official_hr_cfg: list[int] = []
+    official_hr_sec: list[int] = []
+    official_pace_cfg: list[float] = []
+    official_pace_sec: list[int] = []
     if row["running_dynamics_json"]:
         try:
             dyn = json.loads(row["running_dynamics_json"])
             if isinstance(dyn, dict):
                 raw_cad = dyn.pop("cadence_series", None)
                 raw_post = dyn.pop("posture_series", None)
+                raw_dist = dyn.pop("distance_series", None)
+                raw_power = dyn.pop("power_series", None)
+                official_hr_cfg = dyn.pop("hr_zone_cfg", []) or []
+                official_hr_sec = dyn.pop("hr_zone_sec", []) or []
+                official_pace_cfg = dyn.pop("pace_zone_cfg", []) or []
+                official_pace_sec = dyn.pop("pace_zone_sec", []) or []
+                detail["active_calories_kcal"] = dyn.get("active_calories_kcal")
                 detail["running_dynamics"] = dyn
                 tr_meta = {}
                 for k in ("vo2max", "training_load", "aerobic_te", "anaerobic_te", "recovery_time_min", "running_index"):
                     if k in dyn and dyn[k] is not None:
                         tr_meta[k] = dyn[k]
                 detail["training_metrics"] = tr_meta
+                detail["pace_series"] = _pace_series_from_distance(raw_dist, start_ms)
+                if isinstance(raw_power, list) and len(raw_power) > 1:
+                    pw_pts = []
+                    for pt in raw_power:
+                        if not isinstance(pt, (list, tuple)) or len(pt) < 2 or pt[1] is None:
+                            continue
+                        el_s = float(pt[0])
+                        t_ms = start_ms + int(round(el_s * 1000))
+                        pw_pts.append({
+                            "elapsed_s": el_s,
+                            "time": dt.datetime.fromtimestamp(t_ms / 1000.0, tz=TZ_PLUS8).strftime("%H:%M:%S"),
+                            "watts": int(pt[1]),
+                        })
+                    detail["power_series"] = pw_pts
+                    if pw_pts:
+                        vals = [p["watts"] for p in pw_pts]
+                        detail["power_stats"] = {
+                            "avg": int(round(sum(vals) / len(vals))),
+                            "max": int(max(vals)),
+                        }
                 if isinstance(raw_cad, list):
                     for pt in raw_cad:
                         if isinstance(pt, (list, tuple)) and len(pt) >= 2 and pt[1] is not None:
@@ -2462,7 +2597,25 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
                                 "gtb_left": gtb_l,
                                 "gtb_right": gtb_r,
                                 "vo_cm": round(float(pt[3]), 2) if pt[3] is not None else None,
+                                "impact_g": round(float(pt[4]), 2) if len(pt) > 4 and pt[4] is not None else None,
+                                "swing_deg": round(float(pt[5]), 1) if len(pt) > 5 and pt[5] is not None else None,
+                                "vertical_ratio": round(float(pt[6]), 2) if len(pt) > 6 and pt[6] is not None else None,
+                                "stride_cm": round(float(pt[7]), 1) if len(pt) > 7 and pt[7] is not None else None,
+                                "hang_time_ms": round(float(pt[8]), 1) if len(pt) > 8 and pt[8] is not None else None,
                             })
+                # Sensor spikes (e.g. a single 600 ms ground-contact sample) wreck the
+                # auto-scaled axis, so median-filter the two form channels.
+                ps = detail["posture_series"]
+                if len(ps) >= 7:
+                    for key, nd in (("gct_ms", 0), ("vo_cm", 2), ("gtb_left", 2)):
+                        vals = [p[key] for p in ps]
+                        if all(v is not None for v in vals):
+                            sm = _median_smooth([float(v) for v in vals], 3)
+                            for p, v in zip(ps, sm):
+                                p[key] = int(round(v)) if nd == 0 else round(v, nd)
+                    for p in ps:
+                        if p.get("gtb_left") is not None:
+                            p["gtb_right"] = round(100.0 - p["gtb_left"], 2)
         except Exception:
             pass
 
@@ -2549,7 +2702,8 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
             for i in sampled_idxs
         ]
 
-    # Build workout-wide HR series & Apple Watch 5-zone Karvonen distribution
+    # Build workout-wide HR series & 5-zone distribution. The watch configures the
+    # zones itself (hrZoneConfig + hrZ1..5); fall back to Karvonen only when absent.
     hr_samples = track_hrs if len(track_hrs) >= 5 else (vp_hr if vp_hr else track_hrs)
     if hr_samples:
         rhr = float(rhr_row["rhr"]) if rhr_row and rhr_row["rhr"] else 62.0
@@ -2567,13 +2721,33 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
             z_sec[_classify_hr_zone(hr_v, rhr, hrr)] += dt_s
 
         tot_z_s = max(sum(z_sec.values()), 1.0)
-        zone_defs = [
-            (1, "热身恢复", f"<{round(rhr + 0.59 * hrr)}", "#5AC8FA"),
-            (2, "燃脂耐力", f"{round(rhr + 0.59 * hrr)}–{round(rhr + 0.69 * hrr - 1)}", "#30D158"),
-            (3, "有氧提升", f"{round(rhr + 0.69 * hrr)}–{round(rhr + 0.79 * hrr - 1)}", "#FFD60A"),
-            (4, "无氧阈值", f"{round(rhr + 0.79 * hrr)}–{round(rhr + 0.89 * hrr - 1)}", "#FF9F0A"),
-            (5, "极限冲刺", f"≥{round(rhr + 0.89 * hrr)}", "#FF375F"),
-        ]
+        zone_names = ["热身恢复", "燃脂耐力", "有氧提升", "无氧阈值", "极限冲刺"]
+        zone_colors = ["#5AC8FA", "#30D158", "#FFD60A", "#FF9F0A", "#FF375F"]
+        zone_defs: list[tuple[int, str, str, str]] = []
+        if len(official_hr_cfg) >= 6 and any(official_hr_sec):
+            # Official device zones: six ascending boundaries define five bands.
+            cfg = sorted(int(v) for v in official_hr_cfg[:6])
+            tot_official = max(sum(official_hr_sec[:5]), 1)
+            detail["hr_zone_source"] = "device"
+            for idx, name in enumerate(zone_names):
+                lo = cfg[idx]
+                hi = cfg[idx + 1]
+                if idx == 4:
+                    rng = f"≥{lo}"
+                else:
+                    rng = f"{lo}–{hi - 1}"
+                zsec = official_hr_sec[idx] if idx < len(official_hr_sec) else 0
+                zone_defs.append((idx + 1, name, rng, zone_colors[idx]))
+                z_sec[idx + 1] = float(zsec)
+            tot_z_s = float(tot_official)
+        else:
+            zone_defs = [
+                (1, zone_names[0], f"<{round(rhr + 0.59 * hrr)}", zone_colors[0]),
+                (2, zone_names[1], f"{round(rhr + 0.59 * hrr)}–{round(rhr + 0.69 * hrr - 1)}", zone_colors[1]),
+                (3, zone_names[2], f"{round(rhr + 0.69 * hrr)}–{round(rhr + 0.79 * hrr - 1)}", zone_colors[2]),
+                (4, zone_names[3], f"{round(rhr + 0.79 * hrr)}–{round(rhr + 0.89 * hrr - 1)}", zone_colors[3]),
+                (5, zone_names[4], f"≥{round(rhr + 0.89 * hrr)}", zone_colors[4]),
+            ]
         detail["hr_zones"] = [
             {
                 "zone": z_id,
@@ -2601,6 +2775,65 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
             for i in h_idxs
         ]
 
+    # Pace-zone distribution, bucketed with the watch's own zone boundaries
+    # (runPaceZoneConfig: five paces from slow to fast). Splits carry a duration
+    # per kilometre, so the buckets always add up to the moving time we can see.
+    pace_bounds = sorted({round(float(v)) for v in official_pace_cfg if float(v) > 60}, reverse=True)[:5]
+    if pace_bounds:
+        def _p(v: float) -> str:
+            m, s = divmod(int(round(v)), 60)
+            return f"{m}'{s:02d}\""
+
+        zone_names = ["轻松热身", "有氧耐力", "马拉松配速", "乳酸阈值", "无氧冲刺"]
+        zone_colors = ["#5AC8FA", "#30DF5C", "#FFD60A", "#FF9F0A", "#FF375F"]
+        ranges = [f"≥{_p(pace_bounds[0])}"]
+        for i in range(len(pace_bounds) - 1):
+            ranges.append(f"{_p(pace_bounds[i + 1])}–{_p(pace_bounds[i])}")
+        if len(ranges) >= 5:
+            ranges[4] = f"<{_p(pace_bounds[3])}"
+        while len(ranges) < 5:
+            ranges.append("-")
+        ranges = ranges[:5]
+
+        def _zone_idx(pace_v: float) -> int:
+            # bounds are descending (slow -> fast); zone 0 is the slowest band
+            return min(sum(1 for b in pace_bounds if pace_v < b), 4)
+
+        dur_by_zone = [0.0] * 5
+        for s in detail["splits"]:
+            try:
+                pace_v = float(s.get("sp") or 0)
+                dur = float(s.get("st") or 0)
+            except (TypeError, ValueError):
+                continue
+            if pace_v > 0 and dur > 0:
+                dur_by_zone[_zone_idx(pace_v)] += dur
+        if not any(dur_by_zone) and detail["pace_series"]:
+            ser = detail["pace_series"]
+            for i, pt in enumerate(ser):
+                dt_s = (ser[i + 1]["elapsed_s"] - pt["elapsed_s"]) if i < len(ser) - 1 else 5.0
+                if dt_s > 0 and pt.get("pace_s_per_km"):
+                    dur_by_zone[_zone_idx(float(pt["pace_s_per_km"]))] += dt_s
+        if not any(dur_by_zone) and detail["gps_track"]:
+            ser = [pt for pt in detail["gps_track"] if pt.get("pace_s_per_km")]
+            for i, pt in enumerate(ser):
+                dt_s = (ser[i + 1]["elapsed_s"] - pt["elapsed_s"]) if i < len(ser) - 1 else 5.0
+                if dt_s > 0:
+                    dur_by_zone[_zone_idx(float(pt["pace_s_per_km"]))] += dt_s
+        total_zone = sum(dur_by_zone)
+        if total_zone > 0:
+            detail["pace_zones"] = [
+                {
+                    "zone": i + 1,
+                    "name": zone_names[i],
+                    "range_pace": ranges[i],
+                    "duration_s": round(dur_by_zone[i]),
+                    "pct": round(dur_by_zone[i] / total_zone * 100.0, 1),
+                    "color": zone_colors[i],
+                }
+                for i in range(5)
+            ]
+
     recovery_points = [(int(r["ts_ms"]), float(r["value"])) for r in recovery]
     recovery_points.extend((t, v) for t, v in hr_samples if abs(t - end_ms) <= 15000)
     detail["recovery"] = []
@@ -2610,9 +2843,13 @@ def get_workout_detail_full(db_path: str | Path, workout_id: int, max_points: in
         if hit and abs(hit[0] - target) <= 15000:
             detail["recovery"].append({"target": seconds, "offset": round((hit[0]-end_ms)/1000), "hr": round(hit[1])})
 
-    detail["biomechanics"] = _compute_workout_biomechanics(
-        dict(row), raw_pts, hr_samples, detail["cadence_series"], detail["posture_series"], detail["splits"]
-    )
+    try:
+        detail["biomechanics"] = _compute_workout_biomechanics(
+            dict(row), raw_pts, hr_samples, detail["cadence_series"], detail["posture_series"], detail["splits"]
+        )
+    except Exception:
+        # Biomechanics are a bonus card; a malformed track must not break the page.
+        detail["biomechanics"] = None
     return detail
 
 
@@ -3297,7 +3534,7 @@ def get_metric_detail(
                 nd = dict(nr)
                 ds_key = str(nd["date"])
                 prev = night_by_date.get(ds_key)
-                if not prev or float(nd.get("total_sleep_min") or 0) >= float(prev.get("total_sleep_min") or 0):
+                if not prev or float(nd.get("total_sleep_min") or 0) >= _safe_float_or(prev.get("total_sleep_min"), 0.0):
                     night_by_date[ds_key] = nd
 
             buckets = []

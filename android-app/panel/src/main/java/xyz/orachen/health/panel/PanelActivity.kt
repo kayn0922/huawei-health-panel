@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.BitmapFactory
@@ -132,8 +133,8 @@ class PanelActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        isDarkUi = getSharedPreferences("panel_prefs", Context.MODE_PRIVATE)
-            .getString("ui_theme", "light") == "dark"
+        isDarkUi = resolveThemeMode(getSharedPreferences("panel_prefs", Context.MODE_PRIVATE)
+            .getString("ui_theme_mode", "auto") ?: "auto")
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
@@ -205,6 +206,25 @@ class PanelActivity : ComponentActivity() {
             web.destroy()
         }
         super.onDestroy()
+    }
+
+    // "auto" follows the Android system appearance. WebView's prefers-color-scheme
+    // can be stale on this device, so native resolves it from the Configuration.
+    private fun resolveThemeMode(mode: String): Boolean = when (mode) {
+        "dark" -> true
+        "light" -> false
+        else -> (resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val prefs = getSharedPreferences("panel_prefs", Context.MODE_PRIVATE)
+        if (prefs.getString("ui_theme_mode", "auto") == "auto") {
+            val dark = resolveThemeMode("auto")
+            applySystemBarAppearance(dark)
+            prefs.edit().putString("ui_theme", if (dark) "dark" else "light").apply()
+        }
     }
 
     private fun applySystemBarAppearance(dark: Boolean) {
@@ -441,16 +461,26 @@ class PanelActivity : ComponentActivity() {
                 }
                 PanelSyncManager.startSync(applicationContext, forceRecoverKey = forceKey, trigger = trigger)
             }
+            "/api/v1/local/appearance" -> {
+                // WebView's prefers-color-scheme can be stale after a system theme
+                // switch; native reports the real system appearance to the page.
+                val systemDark = (resources.configuration.uiMode and
+                    Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                return response(200, "application/json", """{"system_dark":$systemDark}""")
+            }
             "/api/v1/local/theme" -> {
-                val mode = if (uri.getQueryParameter("mode") == "dark") "dark" else "light"
+                val requested = uri.getQueryParameter("mode")
+                val mode = if (requested == "dark" || requested == "light" || requested == "auto") requested else "auto"
+                val dark = resolveThemeMode(mode)
                 getSharedPreferences("panel_prefs", Context.MODE_PRIVATE)
                     .edit()
-                    .putString("ui_theme", mode)
+                    .putString("ui_theme_mode", mode)
+                    .putString("ui_theme", if (dark) "dark" else "light")
                     .apply()
                 runOnUiThread {
-                    if (!isDestroyed && !isFinishing) applySystemBarAppearance(mode == "dark")
+                    if (!isDestroyed && !isFinishing) applySystemBarAppearance(dark)
                 }
-                return response(200, "application/json", """{"theme":"$mode"}""")
+                return response(200, "application/json", """{"theme":"${if (dark) "dark" else "light"}","mode":"$mode"}""")
             }
             "/api/v1/local/haptic" -> {
                 val kind = uri.getQueryParameter("kind") ?: "tick"

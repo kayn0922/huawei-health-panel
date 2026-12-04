@@ -13,6 +13,7 @@ BREATH = "Plugin_respHealth_resp_health_plugin.db"
 VASCULAR = "Plugin_vascularhealth_vascular_study.db"
 PLATEAU = "Plugin_plateau_plateauspo2_health_study.db"
 PRESSURE = "blood_pressure.db"
+LIVER = "Plugin_liverfat_liver_fat_risk_study.db"
 MAIN = "db_huawei_research.db"
 
 
@@ -102,6 +103,14 @@ PROJECTIONS = {
         "samples": ("SELECT measure_time, systolic, diastolic, pulse FROM t_huawei_research_sum_blood_pressure", ("value", "diastolic", "heart_rate")),
         "rr_detail": ("SELECT start_time_stamp, data_len FROM t_huawei_research_bloodpressure_rri", ("count",)),
         "oxygen_detail": ("SELECT start_time_stamp, data_len FROM t_huawei_research_bloodpressure_spo2", ("count",)),
+    }),
+    LIVER: ("research_liver", {
+        # Daily smoothed level, exactly the number shown in the official study card.
+        "samples": ("SELECT DAY, LIVER_FAT_LEVEL, MEASURE_COUNT, VALID_COUNT FROM LIVER_STATISTICS_BEAN", ("value", "count", "valid")),
+        # Each scale measurement that was fed into the liver-fat algorithm.
+        "details": ("SELECT START_TIME, LIVER_FAT_LVL_SMTH, LIVER_FAT_LVL_ORIG, BFR, VFL, BMI, WEIGHT, LIVER_FAT_CAP_BC, TREND_CODE FROM WEIGHT_DATA_BEAN", ("value", "original", "body_fat_rate", "visceral_fat", "bmi", "weight_kg", "capacity", "trend_code")),
+        # Daily algorithm snapshots (kept short; no raw impedance packets).
+        "history": ("SELECT DAY, LIVER_FAT_LEVEL, WEIGHT FROM ALG_HISTORY_BEAN", ("value", "weight_kg")),
     }),
 }
 

@@ -34,7 +34,12 @@
         }
       } catch (e) {}
       try {
-        var t = localStorage.getItem("hwh_theme") || "light";
+        // 主题偏好: light / dark / auto（跟随系统）。hwh_theme 存解析后的实际主题。
+        var mode = localStorage.getItem("hwh_theme_mode") || localStorage.getItem("hwh_theme") || "auto";
+        var t = mode;
+        if (mode === "auto") {
+          t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
         if (t !== "light" && t !== "dark") t = "light";
         docEl.dataset.theme = t;
         var m = document.getElementById("theme-color-meta");
@@ -314,10 +319,12 @@
             <div id="wo-hr-card" class="card hidden"></div>
             <div id="wo-ele-card" class="card hidden"></div>
             <div id="wo-cadence-card" class="card hidden"></div>
+            <div id="wo-power-card" class="card hidden"></div>
             <div id="wo-recovery" class="card hidden"></div>
             <div id="wo-splits-card" class="card hidden"></div>
             <div id="wo-biomech-card" class="card hidden"></div>
             <div id="wo-balance-card" class="card hidden"></div>
+            <div id="wo-training-card" class="card hidden"></div>
 
           </div>
         </div>
@@ -349,6 +356,9 @@
 
         <div class="section-head" style="margin-top:6px;">
           <h2>健康类别</h2>
+          <div class="section-head-actions">
+            <button id="browse-categories-manage-btn" class="section-manage-btn" type="button">管理显示</button>
+          </div>
         </div>
         <div id="browse-categories" class="card grouped-card"></div>
         <section id="browse-body-measurements" class="hidden" aria-labelledby="browse-body-measurements-title">
@@ -358,6 +368,9 @@
 
         <div class="section-head">
           <h2 id="browse-research-title">华为创新研究</h2>
+          <div class="section-head-actions">
+            <button id="browse-research-manage-btn" class="section-manage-btn" type="button">管理显示</button>
+          </div>
         </div>
         <section class="card grouped-card" aria-labelledby="browse-research-title">
           <button type="button" class="grouped-row" data-metric="research_heart"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="heart_rate" aria-hidden="true" style="color:var(--apple-red);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">心脏健康研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
@@ -366,6 +379,7 @@
           <button type="button" class="grouped-row" data-metric="research_sleep"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="sleep" aria-hidden="true" style="color:var(--apple-indigo);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">睡眠呼吸暂停研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
           <button type="button" class="grouped-row" data-metric="research_plateau"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="spo2" aria-hidden="true" style="color:var(--apple-indigo);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">高原血氧研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
           <button type="button" class="grouped-row" data-metric="research_pressure"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="vascular" aria-hidden="true" style="color:var(--apple-indigo);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">血压相关研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
+          <button type="button" class="grouped-row" data-metric="research_fatty_liver"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="liver" aria-hidden="true" style="color:var(--apple-orange);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">脂肪肝研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
         </section>
 
         <div class="section-head">
@@ -409,10 +423,11 @@
             <div class="settings-row">
               <div>
                 <div class="row-title">界面风格</div>
-                <div class="row-sub">iOS 26 Liquid Glass · 浅色默认 / OLED 纯黑夜间</div>
+                <div class="row-sub">自动跟随系统外观 · 也可固定浅色或 OLED 纯黑夜色</div>
               </div>
               <div id="more-theme-segmented" class="segmented-control compact-seg liquid-seg">
                 <button class="seg-btn" data-theme-val="light" type="button">浅色</button>
+                <button class="seg-btn" data-theme-val="auto" type="button">自动</button>
                 <button class="seg-btn" data-theme-val="dark" type="button">OLED 深色</button>
               </div>
             </div>
