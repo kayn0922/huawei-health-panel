@@ -311,7 +311,7 @@ def _history_page(con, before, limit):
     where = "WHERE start_ms < ?" if before is not None else ""
     params = (before,) if before is not None else ()
     rows = [dict(row) for row in con.execute(
-        f"SELECT {SUMMARY_FIELDS} FROM body_composition {where} ORDER BY start_ms DESC LIMIT ?",
+        f"SELECT * FROM body_composition {where} ORDER BY start_ms DESC LIMIT ?",
         (*params, limit + 1),
     )]
     return {
@@ -462,8 +462,25 @@ _HUAWEI_KEY_MAP = {
 # Keys that use the raw weight-derived trend history (kg -> same key)
 _HUAWEI_TREND_KEYS = {
     "weight_kg": "weight_kg",
+    "height_cm": "height_cm",
+    "bmi": "bmi",
     "body_fat_pct": "body_fat_rate",
+    "body_fat_mass_kg": "body_fat_mass_kg",
+    "muscle_mass_kg": "muscle_mass_kg",
     "skeletal_muscle_kg": "skeletal_muscle_mass_kg",
+    "visceral_fat": "visceral_fat_level",
+    "smi": "asmi",
+    "whr": "waist_hip_ratio",
+    "bmr_kcal": "basal_metabolism_kcal",
+    "water_pct": "moisture_rate",
+    "water_mass_kg": "moisture_kg",
+    "bone_salt_kg": "bone_salt_kg",
+    "protein_pct": "protein_rate",
+    "protein_mass_kg": "protein_mass_kg",
+    "ffm_kg": "fat_free_mass_kg",
+    "body_age": "body_age",
+    "heart_rate": "heart_rate_bpm",
+    "body_score": "body_score",
 }
 
 
@@ -524,7 +541,10 @@ def get_body_huawei_detail(db_path, start_ms=None, limit=60):
     add_card("body_score", "身体得分", record.get("body_score"), "分", 0)
 
     # Trend series: newest-first history from v1.1.1 -> oldest-first points with date.
-    trend = list(reversed(detail.get("trend_history", [])))
+    # Per-metric dialogs need a real history for each card, not just the three
+    # series used by the original trend block.  Derive the same fields the
+    # selected-weigh-in payload uses, then expose one oldest-first series per key.
+    trend = [_derive(row) for row in reversed(detail.get("trend_history", []))]
     series = {}
     for src_key, dst_key in _HUAWEI_TREND_KEYS.items():
         pts = [
@@ -533,11 +553,6 @@ def get_body_huawei_detail(db_path, start_ms=None, limit=60):
         ]
         if pts:
             series[dst_key] = pts
-    # Also expose derived weight series on a few extra tabs for parity.
-    series["weight_kg"] = [
-        {"date": row.get("date"), "value": row.get("weight_kg")}
-        for row in trend if row.get("weight_kg") is not None
-    ]
 
     reference = {}
     card_values = {c["key"]: c["value"] for c in cards}
