@@ -50,7 +50,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" href="/icon.png?v=1">
   <link rel="stylesheet" href="/static/dashboard-glass.css?v=1">
-  <link rel="stylesheet" href="/static/style.css?v=105">
+  <link rel="stylesheet" href="/static/style.css?v=106">
   <link rel="stylesheet" href="/static/vendor/leaflet.css">
 </head>
 <body>
@@ -379,6 +379,7 @@
           <button type="button" class="grouped-row" data-metric="research_sleep"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="sleep" aria-hidden="true" style="color:var(--apple-indigo);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">睡眠呼吸暂停研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
           <button type="button" class="grouped-row" data-metric="research_plateau"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="spo2" aria-hidden="true" style="color:var(--apple-indigo);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">高原血氧研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
           <button type="button" class="grouped-row" data-metric="research_pressure"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="vascular" aria-hidden="true" style="color:var(--apple-indigo);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">血压相关研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
+          <button type="button" class="grouped-row" data-metric="research_liver"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="liver" aria-hidden="true" style="color:var(--apple-orange);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">肝脏脂肪研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
           <button type="button" class="grouped-row" data-metric="research_fatty_liver"><span class="grouped-row-left"><span class="cat-icon-box" data-research-icon="liver" aria-hidden="true" style="color:var(--apple-orange);background:color-mix(in srgb, currentColor 14%, transparent)"></span><span class="grouped-title">脂肪肝研究</span></span><span class="grouped-val" aria-hidden="true">›</span></button>
         </section>
 
@@ -598,6 +599,15 @@
       <div id="glass-select-list" class="glass-select-list" role="listbox"></div>
     </div>
   </dialog>
+  <dialog id="body-metric-dialog" class="glass-modal-dialog body-metric-dialog" aria-labelledby="body-metric-title">
+    <div class="glass-modal-surface">
+      <div class="glass-modal-header">
+        <h2 id="body-metric-title" class="glass-modal-title">身体数据</h2>
+        <button id="body-metric-close" class="glass-modal-close-btn" type="button">完成</button>
+      </div>
+      <div id="body-metric-body" class="training-info-scroll"></div>
+    </div>
+  </dialog>
   <div class="glass-modal-backdrop" aria-hidden="true"></div>
 
   <!-- 训练指数说明液态玻璃悬浮窗 -->
@@ -649,6 +659,6 @@
   <script src="/static/vendor/leaflet.js"></script>
   <script defer src="/static/dashboard-glass.js?v=15"></script>
   <script src="/static/body-anatomy.js?v=1"></script>
-  <script src="/static/app.js?v=126"></script>
+  <script src="/static/app.js?v=127"></script>
 </body>
 </html>

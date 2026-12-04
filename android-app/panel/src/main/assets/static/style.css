@@ -6624,3 +6624,21 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 }
 
 .wo-te-rows .kv-row:first-child {
+
+/* -------------------------------------------------------------------------
+   原版身体详情页：点击卡片进入单项圆环 / 历史 / 解读弹层
+   ------------------------------------------------------------------------- */
+.bc-metric-tile.is-clickable,
+.bc-score-card.is-clickable { cursor: pointer; position: relative; }
+.bc-metric-tile.is-clickable:active,
+.bc-score-card.is-clickable:active { transform: scale(.985); }
+.bc-metric-chevron {
+  position: absolute; right: 8px; top: 8px;
+  color: var(--text-3); font-size: 17px; line-height: 1;
+}
+.body-metric-dialog .glass-modal-surface { max-height: min(88dvh, 720px); }
+.body-metric-dialog .training-info-scroll {
+  min-height: 0; flex: 1; overscroll-behavior: contain;
+}
+.body-metric-dialog .training-info-scroll > * { flex-shrink: 0; }
+.body-metric-dialog .body-silhouette-card { padding: 8px; }

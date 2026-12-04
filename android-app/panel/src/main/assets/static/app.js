@@ -4003,7 +4003,7 @@
       } else if (RESEARCH_PANELS[state.metric]) {
         data = await apiJson(`/api/v1/dashboard/research?type=${state.metric}`);
       } else if (state.metric === "body_composition") {
-        const query = state.bodyCompId ? `?style=huawei&id=${encodeURIComponent(state.bodyCompId)}` : "?style=huawei";
+        const query = state.bodyCompId ? `?id=${encodeURIComponent(state.bodyCompId)}` : "";
         data = await apiJson(`/api/v1/dashboard/body-composition${query}`);
       } else if (state.metric === "ecg" || state.metric === "ecg_record") {
         const query = state.ecgId ? `?id=${encodeURIComponent(state.ecgId)}` : "";
@@ -7431,7 +7431,7 @@
       value == null ? "—" : fmtNum(metric.unit === "kg" ? bodyMassValue(value, unit) : value, metric.digits);
     const delta = bodyDeltaHtml(metric.delta_kg, unit, unit === "斤" ? 1 : 2);
     return `
-      <div class="card bc-metric-tile" data-bc-metric="${metric.key}">
+      <button type="button" class="card bc-metric-tile is-clickable" data-bc-metric="${metric.key}">
         <div class="bc-tile-label">${escapeHtml(metric.label)}</div>
         <div class="bc-tile-reading">
           <strong>${escapeHtml(reading)}</strong>
@@ -7439,7 +7439,8 @@
           ${delta}
         </div>
         ${metric.status_label ? `<span class="bc-tone bc-${metric.status_tone}">${escapeHtml(metric.status_label)}</span>` : ""}
-      </div>`;
+        <span class="bc-metric-chevron" aria-hidden="true">›</span>
+      </button>`;
   }
 
   function renderBodyCompositionDonut(data, unit) {
@@ -7761,6 +7762,17 @@
     "muscle_mass_kg", "body_fat_mass_kg", "moisture_kg",
     "protein_mass_kg", "weight_kg", "height_cm", "impedance_ohm", "body_score",
   ];
+  // 原版身体详情页的指标 key 与按需加载的华为风格单项 key 对应关系。
+  const BODY_TILE_HUAWEI_KEYS = {
+    bmi: "bmi", body_fat_pct: "body_fat_rate",
+    skeletal_muscle_kg: "skeletal_muscle_mass_kg", visceral_fat: "visceral_fat_level",
+    smi: "asmi", whr: "waist_hip_ratio", body_type: "body_type", body_shape: "body_shape",
+    bmr_kcal: "basal_metabolism_kcal", water_pct: "moisture_rate",
+    bone_salt_kg: "bone_salt_kg", protein_pct: "protein_rate",
+    ffm_kg: "fat_free_mass_kg", body_age: "body_age", heart_rate: "heart_rate_bpm",
+    body_score: "body_score",
+  };
+
   const BODY_DETAIL_GROUPS = [
     { title: "身体测量", keys: ["weight_kg", "height_cm", "bmi", "body_fat_rate", "body_fat_mass_kg", "muscle_mass_kg", "skeletal_muscle_mass_kg"] },
     { title: "成分与代谢", keys: ["fat_free_mass_kg", "moisture_rate", "moisture_kg", "protein_rate", "protein_mass_kg", "bone_salt_kg", "basal_metabolism_kcal"] },
@@ -7896,8 +7908,8 @@
         prev = Math.max(prev, next);
       });
     }
-    const [px, py] = polar(pointerDeg, 94);
-    const tipA = polar(pointerDeg, 106), tipL = polar(pointerDeg - 3.4, 99), tipR = polar(pointerDeg + 3.4, 99);
+    const [px, py] = polar(pointerDeg, 80);
+    const tipA = polar(pointerDeg, 80), tipL = polar(pointerDeg - 4.2, 88), tipR = polar(pointerDeg + 4.2, 88);
     const status = ref?.status || null;
     const toneColor = status?.tone === "low" ? "#4C9EFF" : status?.tone === "ok" ? "#34C759"
       : status?.tone === "high" ? "#FF9F0A" : status?.tone === "very" ? "#FF3B30" : "var(--text-2)";
@@ -7916,7 +7928,6 @@
         <text x="120" y="106" text-anchor="middle" class="body-gauge-value">${escapeHtml(shown.text)}</text>
         ${shown.unit ? `<text x="120" y="132" text-anchor="middle" class="body-gauge-unit">${escapeHtml(shown.unit)}</text>` : ""}
         ${status ? `<text x="120" y="154" text-anchor="middle" class="body-gauge-status" fill="${toneColor}">${escapeHtml(status.label)}</text>` : ""}
-        <text x="${px.toFixed(1)}" y="${py.toFixed(1)}" opacity="0">·</text>
       </svg>
       ${legend ? `<div class="body-gauge-legend">${legend}</div>` : ""}
     </div>`;
@@ -8293,6 +8304,76 @@
     await load(scope, detailState?.endDate || null);
   }
 
+  let bodyMetricRequest = 0;
+
+  async function openBodyMetricDialog(key, label) {
+    const dialog = $("body-metric-dialog");
+    const content = $("body-metric-body");
+    const title = $("body-metric-title");
+    if (!dialog || !content) return;
+    if (title) title.textContent = label || BODY_METRIC_STYLES[key]?.label || "身体数据";
+    content.innerHTML = '<div class="card"><div class="card-note">正在加载该项数据…</div></div>';
+    content.scrollTop = 0;
+    if (!dialog.open) {
+      dialog.showModal();
+      syncNativeBackState();
+    }
+    const request = ++bodyMetricRequest;
+    const id = detailState?.bodyCompId || null;
+    const query = `?style=huawei${id ? `&id=${encodeURIComponent(id)}` : ""}`;
+    let data;
+    try {
+      data = await apiJson(`/api/v1/dashboard/body-composition${query}`);
+    } catch (error) {
+      if (request === bodyMetricRequest && dialog.open) {
+        content.innerHTML = `<div class="card"><div class="card-note">加载失败：${escapeHtml(error.message)}</div></div>`;
+      }
+      return;
+    }
+    if (request !== bodyMetricRequest || !dialog.open) return;
+
+    const card = (data.cards || []).find((item) => item.key === key);
+    const meta = bodyMetricMeta(key, card || { label });
+    const raw = bodyDataValue(data, key);
+    let html = "";
+    if (key === "body_type") {
+      html = bodyTypeTabHtml(data);
+    } else if (key === "body_shape") {
+      html = bodyShapeTabHtml(data);
+    } else if (key === "body_age") {
+      const shown = bodyDisplayNumber(key, raw);
+      html = `<div class="card apple-chart-card body-age-card"><span>身体年龄</span><strong>${escapeHtml(shown.text)}<small>${escapeHtml(shown.unit)}</small></strong></div>
+        <div class="section-head"><h2>关于身体年龄</h2></div>
+        <div class="card body-reading-card"><p>${escapeHtml(BODY_READINGS.body_age)}</p></div>`;
+    } else {
+      html = bodyGaugeHtml(key, raw, data.reference?.[key] || null);
+      if (!BODY_NO_HISTORY_KEYS.has(key)) {
+        html += `<div class="section-head"><h2>历史数据</h2><span>${escapeHtml(meta.label)}</span></div>`
+          + bodyHistoryHtml(key, data.series?.[key], meta);
+      }
+      if (key === "body_fat_rate" || key === "skeletal_muscle_mass_kg") {
+        html += `<div class="section-head"><h2>${key === "body_fat_rate" ? "脂肪分布" : "骨骼肌分布"}</h2></div>
+          <div class="card apple-chart-card body-silhouette-card">${bodySilhouetteHtml(data.segments, key === "body_fat_rate" ? "fat" : "muscle")}</div>`;
+      }
+      html += `<div class="section-head"><h2>结果解读</h2></div>
+        <div class="card body-reading-card"><p>${escapeHtml(BODY_READINGS[key] || "该指标暂无结果解读。")}</p></div>`;
+    }
+    content.innerHTML = html;
+    content.scrollTop = 0;
+  }
+
+  {
+    const dialog = $("body-metric-dialog");
+    const closeButton = $("body-metric-close");
+    if (dialog && closeButton) {
+      closeButton.onclick = () => closeAnimatedDialog(dialog);
+      dialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        closeAnimatedDialog(dialog);
+      });
+    }
+  }
+
   // ===== end body detail module =====
 
   function renderBodyCompositionDetail(body, data) {
@@ -8379,6 +8460,17 @@
         showSeries(key);
       };
     });
+    body.querySelectorAll("[data-bc-metric]").forEach((tile) => {
+      tile.onclick = () => {
+        const key = BODY_TILE_HUAWEI_KEYS[tile.dataset.bcMetric];
+        if (key) openBodyMetricDialog(key, tile.querySelector(".bc-tile-label")?.textContent || "");
+      };
+    });
+    const scoreCard = body.querySelector(".bc-score-card");
+    if (scoreCard) {
+      scoreCard.classList.add("is-clickable");
+      scoreCard.onclick = () => openBodyMetricDialog("body_score", "身体得分");
+    }
   }
 
   function renderMetricDetailScreen(data, navDir = "initial") {
@@ -8386,8 +8478,7 @@
     body.classList.toggle("no-anim-replay", navDir === "resize");
     queueContextualMetricPreloads(data, navDir);
     if (data?.metric === "body_composition") {
-      if (data && Array.isArray(data.cards)) renderBodyDataDetail(body, data);
-      else renderBodyCompositionDetail(body, data);
+      renderBodyCompositionDetail(body, data);
       return;
     }
     if (data?.metric === "research_breath") {
