@@ -147,20 +147,28 @@ internal object PanelSyncManager {
      * app briefly and then bring the panel back to the front.
      */
     private fun primeResearchApp(context: Context) {
-        val launchIntent = context.packageManager
-            .getLaunchIntentForPackage("com.huawei.study.hiresearch") ?: return
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(launchIntent) }.isFailure) return
-        val activity = context as? Activity ?: return
-        Handler(Looper.getMainLooper()).postDelayed({
-            val front = Intent(activity.applicationContext, PanelActivity::class.java)
-            front.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            val reordered = runCatching { activity.applicationContext.startActivity(front) }.isSuccess
-            if (!reordered) {
-                val am = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-                runCatching { am?.moveTaskToFront(activity.taskId, 0) }
-            }
-        }, 2000L)
+        val research = "com.huawei.study.hiresearch/com.huawei.hiresearch.ui.view.activity.SplashActivity"
+        val panel = "xyz.orachen.health.panel/xyz.orachen.health.panel.PanelActivity"
+        fun amStart(component: String): Boolean = runCatching {
+            val process = ProcessBuilder(
+                "su", "-M", "-c",
+                "/system/bin/am start -n $component >/dev/null 2>&1"
+            ).redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
+                .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
+                .start()
+            val ok = process.waitFor(10, TimeUnit.SECONDS)
+            if (process.isAlive) process.destroyForcibly()
+            ok
+        }.getOrDefault(false)
+
+        if (!amStart(research)) {
+            val launchIntent = context.packageManager
+                .getLaunchIntentForPackage("com.huawei.study.hiresearch") ?: return
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(launchIntent) }.isFailure) return
+        }
+        // Return to the panel after the research app has initialised its sync.
+        Handler(Looper.getMainLooper()).postDelayed({ amStart(panel) }, 2000L)
     }
 
     fun onAppStart(context: Context) {
