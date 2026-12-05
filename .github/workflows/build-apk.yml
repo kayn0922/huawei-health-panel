@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/v111-clean-base
+      - build/segment-muscle-grade-20261206
 
 permissions:
   contents: write
@@ -18,7 +19,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: feature/v111-clean-base
+          ref: ${{ github.ref_name }}
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
