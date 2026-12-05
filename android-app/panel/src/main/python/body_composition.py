@@ -19,8 +19,26 @@ SEGMENT_LABELS = {
 }
 SEGMENT_RANGES = {
     "fat": {"arm": (3, 7), "trunk": (45, 68), "leg": (11, 22)},
-    "muscle": {"arm": (8, 14), "trunk": (16, 28), "leg": (23, 34)},
 }
+# Huawei Health H5 segmental skeletal-muscle reference coefficients.
+# Gender index: male=0, female=1. Age indices follow Huawei's H5 tables.
+_HUAWEI_BODY_WEIGHTS = (
+    (15.7, 16.1, 16.7, 17.3, 18.05, 18.7, 19.4, 20.0, 20.25, 20.6, 20.7, 21.0),
+    (16.45, 17.05, 17.65, 18.25, 18.9, 19.35, 19.75, 20.2, 20.55, 20.9, 21.3, 22.0),
+)
+_HUAWEI_UPPER_MUSCLE = (
+    (.03906, .03744, .03519, .034291, .0442, .0424, .0411),
+    (.0396, .03726, .03951, .04059, .049, .0478, .0466),
+)
+_HUAWEI_LOWER_MUSCLE = (
+    (.12152, .11648, .10948, .10668, .12155, .1166, .11303),
+    (.1232, .11592, .12292, .12628, .13475, .13145, .12815),
+)
+_HUAWEI_TRUNK_MUSCLE = ((.11041, .10588, .10285), (.12251, .11949, .11646))
+_HUAWEI_TRUNK_COEFFICIENT = (
+    ((.83, 1.03), (.99, 1.21), (1.23, 1.46)),
+    ((.86, 1.05), (.96, 1.16), (1.0, 1.53)),
+)
 SUMMARY_FIELDS = "start_ms, date, ts_iso, weight_kg, body_fat_pct, skeletal_muscle_kg"
 NORMAL = ("标准", "normal")
 LOW = ("偏低", "low")
@@ -223,6 +241,33 @@ def _composition(record):
     return parts
 
 
+def _huawei_muscle_limits(record, area):
+    """Return Huawei H5 lower/upper mass limits (kg) for a muscle segment."""
+    gender, age, height = record.get("gender"), record.get("age"), record.get("height_cm")
+    if gender not in (0, 1, 2) or age is None or height is None or age < 18:
+        return None
+    gender_idx = 1 if gender == 1 else 0  # Huawei gender index: female=0, male=1
+    age_idx = 4 if age <= 39 else 5 if age <= 59 else 6
+    # Huawei's adult fallback index is 11; the intermediate indexes are child ages.
+    # For adults Huawei falls through to the final BODY_WEIGHTS column.
+    weight_idx = 4 if age == 18 else 5 if age == 19 else 6 if age == 20 else 7 if age == 21 else 8 if age == 22 else 9 if age == 23 else 10 if age == 24 else 11
+    body_weight = round((height / 100) ** 2 * _HUAWEI_BODY_WEIGHTS[gender_idx][weight_idx], 1)
+    body_type = record.get("body_type")
+    muscular_type = body_type is not None and 6 <= body_type <= 17
+    if area.endswith("_arm"):
+        base = body_weight * _HUAWEI_UPPER_MUSCLE[gender_idx][age_idx] - (.162 if muscular_type else .18)
+        base = (round(base * .85 + 1e-9, 1), round(base * 1.15 + 1e-9, 1))
+    elif area.endswith("_leg"):
+        base = body_weight * _HUAWEI_LOWER_MUSCLE[gender_idx][age_idx] - (.504 if muscular_type else .495)
+        base = (round(base * .85 + 1e-9, 1), round(base * 1.15 + 1e-9, 1))
+    else:
+        trunk_age_idx = 0 if age <= 39 else 1 if age <= 49 else 2
+        base = body_weight * _HUAWEI_TRUNK_MUSCLE[gender_idx][trunk_age_idx] - .4583
+        coeff = _HUAWEI_TRUNK_COEFFICIENT[gender_idx][trunk_age_idx]
+        base = round(base * coeff[0] + 1e-9, 1), round(base * coeff[1] + 1e-9, 1)
+    return base
+
+
 def _segments(record):
     categories = {"fat": [], "muscle": []}
     if record["scale_electrode_type"] != 2:
@@ -233,11 +278,18 @@ def _segments(record):
         for area, label in SEGMENT_LABELS.items():
             kg = record[f"{kind}_{area}_kg"]
             share = kg * 100 / total if kg is not None and total else None
-            low, high = SEGMENT_RANGES[kind][area.rsplit("_", 1)[-1]]
-            status, tone = _band(share, low, high)
+            if kind == "muscle":
+                limits = _huawei_muscle_limits(record, area)
+                status = UNCLASSIFIED if kg is None or limits is None else _band(kg, *limits)
+                low, high = limits if limits is not None else (None, None)
+            else:
+                low, high = SEGMENT_RANGES[kind][area.rsplit("_", 1)[-1]]
+                status = _band(share, low, high)
             parts.append({
                 "key": area, "label": label, "mass_kg": kg, "percent": share,
-                "status_label": status, "status_tone": tone,
+                "reference_low_kg": low if kind == "muscle" else None,
+                "reference_high_kg": high if kind == "muscle" else None,
+                "status_label": status[0], "status_tone": status[1],
                 "display_jin": float(_decimal(kg * 2, ".1")) if kg is not None else None,
             })
 
