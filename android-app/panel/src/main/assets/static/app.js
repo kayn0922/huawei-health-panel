@@ -3752,6 +3752,11 @@
     const evaluationTime = latestDetail?.time || latest?.time;
     const latestRisk = liverRisk(latest?.value);
     const dateLabel = time => new Date(time).toLocaleString("zh-CN", { hour12: false });
+    const interpretation = latest ? (Number(latest.value) >= 7
+      ? "肝脏脂肪风险较高，建议结合近期变化关注饮食与运动。"
+      : Number(latest.value) >= 4
+        ? "存在一定肝脏脂肪风险，近期变化可持续观察。"
+        : "当前肝脏脂肪风险较低，建议保持健康生活方式。") : "暂无可解读的筛查结果。";
     const shortDate = time => new Date(time).toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
     const y = value => 95 - 8 * Math.max(0, Math.min(10, Number(value)));
     const plot = points.map((row, index) => [
@@ -3765,6 +3770,8 @@
     const levels = recent.map(row => Number(row.value));
     const low = levels.length ? Math.min(...levels) : null;
     const high = levels.length ? Math.max(...levels) : null;
+    const trendDelta = levels.length > 1 ? levels.at(-1) - levels[0] : null;
+    const trendLabel = trendDelta == null ? "样本积累中" : trendDelta > 0.2 ? "上升" : trendDelta < -0.2 ? "下降" : "平稳";
     const recentDetails = details.filter(row => row.time > statsStart);
     const measureCount = recentDetails.length || recent.reduce((sum, row) => sum + (Number(row.count) || 0), 0);
     const rows = details.slice(-12).reverse().map(row => `
@@ -3785,14 +3792,17 @@
       format: (p) => `<strong>${escapeHtml(new Date(p.time).toLocaleString("zh-CN", { hour12: false }))}</strong> ${fmtNum(p.value, 1)} 级 · <span style="color:${p.risk.color}">${escapeHtml(p.risk.label)}</span>`,
     });
     body.innerHTML = `
-      <div class="section-head"><h2>最新评估</h2></div>
+      <div class="section-head"><h2>肝脏脂肪风险筛查</h2><span class="card-note">${escapeHtml(dateLabel(evaluationTime || Date.now()))}</span></div>
       <div class="card apple-chart-card liver-risk-card">
-        ${latest ? `<div class="scrub-main-row"><strong class="scrub-value" style="color:${latestRisk.color}">${fmtNum(latest.value, 1)}</strong><span class="scrub-unit">级 · ${latestRisk.label}</span></div>
-        <p class="card-note">${escapeHtml(dateLabel(evaluationTime))}${Number(latest.count) > 0 ? ` · 当日 ${fmtNum(latest.count, 0)} 次测量` : ""}</p>
+        ${latest ? `<div class="scrub-main-row"><strong class="scrub-unit">风险等级</strong><strong class="scrub-value" style="color:${latestRisk.color}">${latestRisk.label}</strong></div>
         <div class="liver-risk-bar"><span class="liver-pointer" style="left:${Math.max(1, Math.min(99, Number(latest.value) * 10))}%"></span></div>
-        <div class="liver-risk-legend"><span>低风险 0–3.9</span><span>中风险 4–6.9</span><span>高风险 7–10</span></div>`
+        <div class="liver-risk-legend"><span>低风险</span><span>中风险</span><span>高风险</span></div>
+        <p class="liver-score-line">肝脏脂肪等级 <strong>${fmtNum(latest.value, 1)} 级</strong></p>
+        <div class="liver-interpretation"><strong>结果解读</strong><p>${escapeHtml(interpretation)}</p><small>本研究提供的测量数据和结果仅供参考，不作为医疗诊断依据。</small></div>`
         : '<p class="card-note">暂无肝脏脂肪评估结果</p>'}
       </div>
+      <div class="section-head"><h2>最近 3 个月数据</h2></div>
+      ${levels.length ? `<div class="card apple-chart-card liver-stat-row"><div><small>总风险趋势</small><strong>${trendLabel}</strong></div><div><small>肝脏脂肪等级</small><strong>${low === high ? fmtNum(low, 1) : `${fmtNum(low, 1)} – ${fmtNum(high, 1)}`}</strong></div><div><small>测量次数</small><strong>${fmtNum(measureCount, 0)}</strong></div></div>` : ""}
       <div class="section-head"><h2>肝脏脂肪等级趋势</h2></div>
       ${latest ? `<div class="card apple-chart-card" data-chart-id="${liverChartId}" style="position:relative">
         <div class="chart-scrub-wrap">
@@ -3809,9 +3819,8 @@
         </div>
         <p class="chart-scrub-hint">按住并左右滑动，查看单次等级数据</p>
       </div>` : '<div class="card apple-chart-card"><p class="card-note">暂无趋势数据</p></div>'}
-      ${levels.length ? `<div class="card apple-chart-card liver-stat-row"><span>近 3 个月</span><strong>${low === high ? fmtNum(low, 1) : `${fmtNum(low, 1)} – ${fmtNum(high, 1)}`} 级</strong><span>共 ${fmtNum(measureCount, 0)} 次测量</span></div>` : ""}
       ${rows ? `<div class="section-head"><h2>测量明细</h2><span>最近 12 次</span></div><div class="card"><div class="kv-list">${rows}</div></div>` : ""}
-      <p class="card-note">数据来自华为创新研究「肝脏脂肪研究」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。本研究提供的测量数据和结果仅供参考，不作为医疗诊断依据。</p>
+      <p class="card-note">数据来自华为创新研究「肝脏脂肪研究」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。</p>
     `;
     bindChartScrubs(body);
   }
