@@ -3744,8 +3744,9 @@
     body.dataset.mountedMetric = data.metric;
     const samples = (data.samples || []).filter(row => Number.isFinite(Number(row.value)));
     const details = (data.details || []).filter(row => Number.isFinite(Number(row.value)));
-    const points = samples.slice(-120);
-    const latest = points.at(-1);
+    const chartStart = Date.now() - 30 * 86400000;
+    const points = samples.filter(row => Number(row.time) >= chartStart).slice(-120);
+    const latest = samples.at(-1);
     const latestDetail = details.at(-1);
     // The daily sample is stamped at 00:00; the official card shows the actual
     // weigh-in time, so prefer the newest measurement when available.
@@ -3758,9 +3759,16 @@
         ? "存在一定肝脏脂肪风险，近期变化可持续观察。"
         : "当前肝脏脂肪风险较低，建议保持健康生活方式。") : "暂无可解读的筛查结果。";
     const shortDate = time => new Date(time).toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
-    const y = value => 95 - 8 * Math.max(0, Math.min(10, Number(value)));
-    const plot = points.map((row, index) => [
-      10 + 300 * index / Math.max(points.length - 1, 1), y(row.value),
+    const chartMin = 0;
+    const chartMax = 10;
+    const chartTop = 18;
+    const chartBottom = 174;
+    const y = value => chartBottom - (Math.max(chartMin, Math.min(chartMax, Number(value))) - chartMin)
+      * (chartBottom - chartTop) / (chartMax - chartMin);
+    const chartX0 = 38;
+    const chartX1 = 314;
+    const plot = points.map(row => [
+      chartX0 + (chartX1 - chartX0) * Math.max(0, Math.min(1, (Number(row.time) - chartStart) / (30 * 86400000))), y(row.value),
     ]);
     const paths = plot.map(([x, py]) => x.toFixed(1) + "," + py.toFixed(1)).join(" ");
     // "最近 3 个月" in the official app is a calendar-style window; 92 days
@@ -3788,7 +3796,7 @@
         value: points[i].value,
         risk: liverRisk(points[i].value),
       })),
-      x0: 10, x1: 310,
+      x0: chartX0, x1: chartX1,
       format: (p) => `<strong>${escapeHtml(new Date(p.time).toLocaleString("zh-CN", { hour12: false }))}</strong> ${fmtNum(p.value, 1)} 级 · <span style="color:${p.risk.color}">${escapeHtml(p.risk.label)}</span>`,
     });
     body.innerHTML = `
@@ -3806,19 +3814,21 @@
       <div class="section-head"><h2>肝脏脂肪等级趋势</h2></div>
       ${latest ? `<div class="card apple-chart-card" data-chart-id="${liverChartId}" style="position:relative">
         <div class="chart-scrub-wrap">
-        <svg class="apple-svg-chart" viewBox="0 0 320 105" role="img" aria-label="肝脏脂肪等级趋势，可滑动查看单次记录">
-          <rect x="10" y="63.8" width="300" height="31.2" fill="var(--apple-green)" opacity=".10"/>
-          <rect x="10" y="39.8" width="300" height="24" fill="var(--apple-orange)" opacity=".13"/>
-          <rect x="10" y="15" width="300" height="24.8" fill="var(--apple-red)" opacity=".10"/>
-          <path d="M10 15H310 M10 39.8H310 M10 63.8H310 M10 95H310" fill="none" stroke="var(--border)"/>
-          <polyline points="${paths}" fill="none" stroke="${latestRisk.color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-          ${plot.map(([px, py], index) => `<circle cx="${px}" cy="${py}" r="2.2" fill="${liverRisk(points[index].value).color}"/>`).join("")}
-          ${chartScrubOverlay(10, 310, 15, 95, "var(--apple-orange)")}
+        <svg class="apple-svg-chart liver-trend-chart" viewBox="0 0 360 220" role="img" aria-label="最近一个月肝脏脂肪等级趋势，可滑动查看单次记录">
+          <rect x="38" y="${y(4)}" width="276" height="${chartBottom-y(4)}" fill="var(--apple-green)" opacity=".10"/>
+          <rect x="38" y="${y(7)}" width="276" height="${y(4)-y(7)}" fill="var(--apple-orange)" opacity=".13"/>
+          <rect x="38" y="${chartTop}" width="276" height="${y(7)-chartTop}" fill="var(--apple-red)" opacity=".10"/>
+          ${[0, 4, 7, 10].map(level => `<path d="M38 ${y(level)}H314" fill="none" stroke="var(--border)" stroke-dasharray="${level === 0 || level === 10 ? "0" : "3 3"}"/><text x="30" y="${y(level)+4}" text-anchor="end" fill="var(--text-2)" font-size="10">${level}</text>`).join("")}
+          <polyline points="${paths}" fill="none" stroke="${latestRisk.color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          ${plot.map(([px, py], index) => `<circle cx="${px}" cy="${py}" r="2.8" fill="${liverRisk(points[index].value).color}"/>`).join("")}
+          ${chartScrubOverlay(chartX0, chartX1, chartTop, chartBottom, "var(--apple-orange)")}
+          <text x="38" y="196" text-anchor="start" fill="var(--text-3)" font-size="10">近一个月</text>
+          <text x="314" y="196" text-anchor="end" fill="var(--text-3)" font-size="10">${escapeHtml(shortDate(Date.now()))}</text>
         </svg>
         <div class="chart-scrub-tip" style="display:none"></div>
         </div>
         <p class="chart-scrub-hint">按住并左右滑动，查看单次等级数据</p>
-      </div>` : '<div class="card apple-chart-card"><p class="card-note">暂无趋势数据</p></div>'}
+      </div>` : '<div class="card apple-chart-card"><p class="card-note">最近一个月暂无趋势数据</p></div>'}
       ${rows ? `<div class="section-head"><h2>测量明细</h2><span>最近 12 次</span></div><div class="card"><div class="kv-list">${rows}</div></div>` : ""}
       <p class="card-note">数据来自华为创新研究「肝脏脂肪研究」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。</p>
     `;

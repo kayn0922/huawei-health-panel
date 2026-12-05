@@ -6701,3 +6701,5 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 .liver-stat-row > div + div { border-left: 1px solid var(--border); padding-left: 10px; }
 .liver-stat-row small { color: var(--text-3); font-size: 10px; }
 .liver-stat-row strong { color: var(--text-1); font-size: 14px; line-height: 1.25; }
+.liver-trend-chart { width: min(100%, 390px); height: auto; aspect-ratio: 360 / 220; display: block; margin: 0 auto; }
+.liver-risk-card .chart-scrub-wrap { max-width: 390px; margin: 0 auto; }
