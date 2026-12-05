@@ -3774,6 +3774,16 @@
         ${Number.isFinite(Number(row.body_fat_rate)) ? ` · 体脂 ${fmtNum(row.body_fat_rate, 1)}%` : ""}
         ${Number.isFinite(Number(row.visceral_fat)) ? ` · 内脏脂肪 ${fmtNum(row.visceral_fat, 0)}` : ""}
       </span></div>`).join("");
+    const liverChartId = registerChartScrub({
+      points: plot.map(([px, py], i) => ({
+        x: px, y: py,
+        time: points[i].time,
+        value: points[i].value,
+        risk: liverRisk(points[i].value),
+      })),
+      x0: 10, x1: 310,
+      format: (p) => `<strong>${escapeHtml(new Date(p.time).toLocaleString("zh-CN", { hour12: false }))}</strong> ${fmtNum(p.value, 1)} 级 · <span style="color:${p.risk.color}">${escapeHtml(p.risk.label)}</span>`,
+    });
     body.innerHTML = `
       <div class="section-head"><h2>最新评估</h2></div>
       <div class="card apple-chart-card liver-risk-card">
@@ -3784,20 +3794,26 @@
         : '<p class="card-note">暂无肝脏脂肪评估结果</p>'}
       </div>
       <div class="section-head"><h2>肝脏脂肪等级趋势</h2></div>
-      <div class="card apple-chart-card">
-        ${latest ? `<svg class="apple-svg-chart" viewBox="0 0 320 105" role="img" aria-label="肝脏脂肪等级趋势">
+      ${latest ? `<div class="card apple-chart-card" data-chart-id="${liverChartId}" style="position:relative">
+        <div class="chart-scrub-wrap">
+        <svg class="apple-svg-chart" viewBox="0 0 320 105" role="img" aria-label="肝脏脂肪等级趋势，可滑动查看单次记录">
           <rect x="10" y="63.8" width="300" height="31.2" fill="var(--apple-green)" opacity=".10"/>
           <rect x="10" y="39.8" width="300" height="24" fill="var(--apple-orange)" opacity=".13"/>
           <rect x="10" y="15" width="300" height="24.8" fill="var(--apple-red)" opacity=".10"/>
           <path d="M10 15H310 M10 39.8H310 M10 63.8H310 M10 95H310" fill="none" stroke="var(--border)"/>
           <polyline points="${paths}" fill="none" stroke="${latestRisk.color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
           ${plot.map(([px, py], index) => `<circle cx="${px}" cy="${py}" r="2.2" fill="${liverRisk(points[index].value).color}"/>`).join("")}
-        </svg>` : '<p class="card-note">暂无趋势数据</p>'}
-        ${levels.length ? `<div class="liver-stat-row"><span>近 3 个月</span><strong>${low === high ? fmtNum(low, 1) : `${fmtNum(low, 1)} – ${fmtNum(high, 1)}`} 级</strong><span>共 ${fmtNum(measureCount, 0)} 次测量</span></div>` : ""}
-      </div>
+          ${chartScrubOverlay(10, 310, 15, 95, "var(--apple-orange)")}
+        </svg>
+        <div class="chart-scrub-tip" style="display:none"></div>
+        </div>
+        <p class="chart-scrub-hint">按住并左右滑动，查看单次等级数据</p>
+      </div>` : '<div class="card apple-chart-card"><p class="card-note">暂无趋势数据</p></div>'}
+      ${levels.length ? `<div class="card apple-chart-card liver-stat-row"><span>近 3 个月</span><strong>${low === high ? fmtNum(low, 1) : `${fmtNum(low, 1)} – ${fmtNum(high, 1)}`} 级</strong><span>共 ${fmtNum(measureCount, 0)} 次测量</span></div>` : ""}
       ${rows ? `<div class="section-head"><h2>测量明细</h2><span>最近 12 次</span></div><div class="card"><div class="kv-list">${rows}</div></div>` : ""}
       <p class="card-note">数据来自华为创新研究「肝脏脂肪研究」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。本研究提供的测量数据和结果仅供参考，不作为医疗诊断依据。</p>
     `;
+    bindChartScrubs(body);
   }
 
   // ===== end liver research =====
@@ -7498,10 +7514,29 @@
     const mass = unit === "斤" && isFat ? data.segments.fat_total_display_jin : bodyMassValue(total, unit);
     const valueOf = (part) => unit === "斤" ? part.display_jin : part.mass_kg;
     const anatomy = window.BODY_ANATOMY_PATHS || {};
-    const pathGroup = (paths, cls) =>
-      `<g class="${cls}">${(paths || []).map((d) => `<path d="${d}"/>`).join("")}</g>`;
+    const pathGroup = (paths, cls, style) =>
+      `<g class="${cls}"${style ? ` style="${style}"` : ""}>${(paths || []).map((d) => `<path d="${d}"/>`).join("")}</g>`;
+    // 华为 APP 按部位数值大小着色：脂肪为橙色系、骨骼肌为绿色系，
+    // 数值越高颜色越深。用名次比例归一化，避免 limbs 天生偏小导致全浅色。
+    const nums = parts.map((p) => Number(valueOf(p))).filter(Number.isFinite);
+    const sorted = [...new Set(nums)].sort((a, b) => a - b);
+    const ratio = (part) => {
+      const value = Number(valueOf(part));
+      if (!Number.isFinite(value) || sorted.length <= 1) return 0.5;
+      const at = sorted.indexOf(value);
+      return at < 0 ? 0.5 : at / (sorted.length - 1);
+    };
+    const hue = isFat ? 26 : 148;
+    const sat = isFat ? 78 : 52;
+    const dark = getTheme() === "dark";
+    const lLow = dark ? 34 : 76;
+    const lHigh = dark ? 62 : 38;
+    const partColor = (part) => {
+      const l = lLow + (lHigh - lLow) * ratio(part);
+      return `hsl(${hue} ${sat}% ${l.toFixed(1)}%)`;
+    };
     const segmentGroups = parts.map((part) =>
-      pathGroup(anatomy[part.key], `bc-anat-seg bc-${part.status_tone || "unknown"}`)
+      pathGroup(anatomy[part.key], "bc-anat-seg", `--bc-color:${partColor(part)}`)
     ).join("");
     const callouts = parts.map((part) => {
       const { line, x, y, mirror } = BODY_SEGMENT_ART[part.key];
@@ -7936,6 +7971,93 @@
     </div>`;
   }
 
+  // ---- shared touch/pointer scrubbing for single-record history charts ----
+  // Charts are rendered via HTML strings, so the per-chart config lives in a
+  // registry keyed by data-chart-id (DOM-expando properties would be lost when
+  // the string is inserted). Dragging a finger across the plot snaps to the
+  // nearest record and reveals that single measurement's date and value.
+  const chartScrubConfigs = new Map();
+  let chartScrubSeq = 0;
+  function registerChartScrub(config) {
+    const id = `scrub-${++chartScrubSeq}`;
+    chartScrubConfigs.set(id, config);
+    return id;
+  }
+  function bindChartScrub(card, config) {
+    if (!card || card._scrubBound === config) return;
+    const svg = card.querySelector("svg");
+    const hit = svg?.querySelector(".chart-scrub-hit");
+    if (!svg || !hit) return;
+    card._scrubBound = config;
+    const line = svg.querySelector(".chart-scrub-line");
+    const dot = svg.querySelector(".chart-scrub-dot");
+    const tip = card.querySelector(".chart-scrub-tip");
+    const show = (event) => {
+      const ctm = svg.getScreenCTM();
+      if (!ctm || !config.points.length) return;
+      const pt = svg.createSVGPoint();
+      pt.x = event.clientX;
+      pt.y = event.clientY;
+      const local = pt.matrixTransform(ctm.inverse());
+      let idx = 0, best = Infinity;
+      config.points.forEach((p, i) => {
+        const d = Math.abs(p.x - local.x);
+        if (d < best) { best = d; idx = i; }
+      });
+      const p = config.points[idx];
+      if (line) {
+        line.setAttribute("x1", String(p.x));
+        line.setAttribute("x2", String(p.x));
+        line.setAttribute("visibility", "visible");
+      }
+      if (dot) {
+        dot.setAttribute("cx", String(p.x));
+        dot.setAttribute("cy", String(p.y));
+        dot.setAttribute("visibility", "visible");
+      }
+      if (tip) {
+        tip.innerHTML = config.format(p);
+        tip.style.display = "block";
+        const pct = config.x1 === config.x0 ? 50 : (p.x - config.x0) / (config.x1 - config.x0);
+        tip.style.left = `${Math.max(14, Math.min(86, pct * 100))}%`;
+      }
+    };
+    hit.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      try { hit.setPointerCapture(event.pointerId); } catch {}
+      show(event);
+    });
+    hit.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "mouse" || event.buttons || event.pressure > 0) show(event);
+    });
+    hit.addEventListener("pointercancel", () => {
+      if (line) line.setAttribute("visibility", "hidden");
+      if (dot) dot.setAttribute("visibility", "hidden");
+      if (tip) tip.style.display = "none";
+    });
+    hit.addEventListener("pointerleave", (event) => {
+      if (event.pointerType === "mouse") {
+        if (line) line.setAttribute("visibility", "hidden");
+        if (dot) dot.setAttribute("visibility", "hidden");
+        if (tip) tip.style.display = "none";
+      }
+    });
+  }
+
+  function bindChartScrubs(root) {
+    (root?.querySelectorAll?.("[data-chart-id]") || []).forEach((card) => {
+      const cfg = chartScrubConfigs.get(card.dataset.chartId);
+      if (cfg) bindChartScrub(card, cfg);
+    });
+  }
+
+  function chartScrubOverlay(x0, x1, y0, y1, color) {
+    const c = color || "var(--apple-blue, #007AFF)";
+    return `<line class="chart-scrub-line" x1="${x0}" y1="${y0}" x2="${x0}" y2="${y1}" stroke="${c}" stroke-width="1" stroke-dasharray="3 3" visibility="hidden" pointer-events="none"/>
+      <circle class="chart-scrub-dot" cx="${x0}" cy="${y0}" r="5" fill="var(--surface-solid, #fff)" stroke="${c}" stroke-width="2.5" visibility="hidden" pointer-events="none"/>
+      <rect class="chart-scrub-hit" x="${x0 - 10}" y="${y0 - 4}" width="${x1 - x0 + 20}" height="${y1 - y0 + 12}" fill="transparent" style="touch-action:pan-y;cursor:crosshair"/>`;
+  }
+
   function bodyHistoryHtml(key, points, meta) {
     const pts = (points || []).slice(-30).map((p) => ({ date: p.date, ...bodyDisplayNumber(key, p.value) }));
     if (pts.length < 2) return '<div class="card apple-chart-card"><p class="card-note">本区间暂无历史记录</p></div>';
@@ -7958,15 +8080,25 @@
     }).join("");
     const last = pts[pts.length - 1];
     const short = (d) => String(d || "").slice(5).replace("-", "/");
-    return `<div class="card apple-chart-card body-history-card">
+    const chartId = registerChartScrub({
+      points: pts.map((p, i) => ({ x: coords[i][0], y: coords[i][1], date: p.date, text: p.text, unit: p.unit })),
+      x0, x1,
+      format: (p) => `<strong>${escapeHtml(p.date || "")}</strong> ${escapeHtml(p.text)} ${escapeHtml(p.unit)}`,
+    });
+    return `<div class="card apple-chart-card body-history-card" data-chart-id="${chartId}">
       <p class="body-history-heading">${escapeHtml(last.date || "")} 日均 ${escapeHtml(last.text)} ${escapeHtml(last.unit)}</p>
-      <svg class="body-history-svg" viewBox="0 0 320 140" role="img" aria-label="历史数据">
-        <defs><linearGradient id="bodyHistFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#30B0C7" stop-opacity=".30"/><stop offset="1" stop-color="#30B0C7" stop-opacity="0"/></linearGradient></defs>
-        ${grid}<path d="${area}" fill="url(#bodyHistFill)"/><path d="${line}" fill="none" stroke="#30B0C7" stroke-width="2" stroke-linejoin="round"/>
-        ${coords.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i === coords.length - 1 ? 4 : 2.6}" fill="var(--surface-solid)" stroke="#30B0C7" stroke-width="2"/>`).join("")}
-        <text x="${x0}" y="134" class="body-history-axis">${escapeHtml(short(pts[0].date))}</text>
-        <text x="${x1}" y="134" text-anchor="end" class="body-history-axis">${escapeHtml(short(last.date))}</text>
-      </svg>
+      <div class="chart-scrub-wrap">
+        <svg class="body-history-svg" viewBox="0 0 320 140" role="img" aria-label="历史数据，可滑动查看单次记录">
+          <defs><linearGradient id="bodyHistFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#30B0C7" stop-opacity=".30"/><stop offset="1" stop-color="#30B0C7" stop-opacity="0"/></linearGradient></defs>
+          ${grid}<path d="${area}" fill="url(#bodyHistFill)"/><path d="${line}" fill="none" stroke="#30B0C7" stroke-width="2" stroke-linejoin="round"/>
+          ${coords.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i === coords.length - 1 ? 4 : 2.6}" fill="var(--surface-solid)" stroke="#30B0C7" stroke-width="2"/>`).join("")}
+          <text x="${x0}" y="134" class="body-history-axis">${escapeHtml(short(pts[0].date))}</text>
+          <text x="${x1}" y="134" text-anchor="end" class="body-history-axis">${escapeHtml(short(last.date))}</text>
+          ${chartScrubOverlay(x0, x1, y0, y1)}
+        </svg>
+        <div class="chart-scrub-tip" style="display:none"></div>
+      </div>
+      <p class="chart-scrub-hint">按住并左右滑动，查看单次历史数据</p>
     </div>`;
   }
 
@@ -7975,21 +8107,20 @@
     const card = (data.cards || []).find((c) => c.key === "body_type");
     const label = cls.body_type?.label || card?.value || "—";
     const name = BODY_TYPE_NAMES[label] || BODY_TYPE_ALIASES[label] || "standard";
-    const img = (n, active) => `/static/bodyimg/${n}_${active ? "on" : "off"}.png`;
+    // 九宫格保留官方 9 种身体类型文字，不再使用人体贴图；命中的格子外加深色描边。
     const cells = Object.entries(BODY_TYPE_NAMES).map(([text, key]) => {
       const active = key === name;
       return `<span class="body-type-cell${active ? " is-active" : ""}" title="${escapeHtml(text)}">
-        <img class="body-type-figure" src="${img(key, active)}" alt="${escapeHtml(text)}"><small>${escapeHtml(text)}</small></span>`;
+        <small>${escapeHtml(text)}</small></span>`;
     }).join("");
-    return `<div class="card apple-chart-card body-shape-hero">
-      <img src="${img(name, true)}" alt="${escapeHtml(label)}"><strong>${escapeHtml(label)}</strong>
+    return `<div class="card apple-chart-card body-type-current">
+      <span>当前身体类型</span><strong>${escapeHtml(label)}</strong>
     </div>
     <div class="section-head"><h2>身体类型解读</h2></div>
     <div class="card apple-chart-card body-type-chart-card">
       <div class="body-type-chart">
-        <span class="body-type-y">脂<br>肪<br>率<br><b>高</b></span>
+        <div class="body-type-y-axis"><span>高</span><b>脂肪率</b><span>低</span></div>
         <div class="body-type-grid">${cells}</div>
-        <span class="body-type-y">低</span>
       </div>
       <div class="body-type-x"><span>骨骼肌量 低</span><i></i><span>高</span></div>
     </div>
@@ -7997,16 +8128,51 @@
     <div class="card body-reading-card"><p>${escapeHtml(BODY_READINGS.body_type)}</p></div>`;
   }
 
+  // 身体形态人体模型：按类型给对应部位着色，不再使用静态贴图。
+  // 匀称型：上半身 + 腰腹标绿；苹果型：只腹部标红；梨形：腰腹 + 大腿标黄。
+  function bodyShapeFigureHtml(name) {
+    const base = "var(--surface-3, #E9E9EE)";
+    const line = "var(--text-3, #9A9AA0)";
+    const GREEN = "#34C759", RED = "#FF3B30", YELLOW = "#FFCC00";
+    const color = {
+      even:  { upper: GREEN, waist: GREEN, thigh: base },
+      apple: { upper: base,  waist: RED,   thigh: base },
+      pear:  { upper: base,  waist: YELLOW, thigh: YELLOW },
+    }[name] || { upper: base, waist: base, thigh: base };
+    const fill = (v) => `fill="${v}" stroke="${line}" stroke-width="1.4" stroke-linejoin="round"`;
+    // 左臂路径；右臂通过水平镜像复用，保证左右完全对称。
+    const ARM = "M90 70 C82 76 76 92 74 112 L70 158 C69 166 72 172 78 172 C84 172 87 167 88 160 L92 118 C94 102 97 86 100 76 Z";
+    const LEG = "M100 204 L119 204 L117 318 C116 326 112 331 106 331 C100 331 96 326 97 318 Z";
+    return `<svg class="body-shape-model" viewBox="0 0 240 344" role="img" aria-label="身体形态人体模型">
+      <ellipse cx="120" cy="337" rx="38" ry="5" fill="var(--border)" opacity=".5"/>
+      <circle cx="120" cy="32" r="19" ${fill(base)}/>
+      <path d="M98 64 C98 57 106 53 120 53 C134 53 142 57 142 64 L148 82 C151 90 149 100 146 110 L144 146 C143 152 138 156 132 156 L108 156 C102 156 97 152 96 146 L94 110 C91 100 89 90 92 82 Z" ${fill(color.upper)}/>
+      <path d="${ARM}" ${fill(color.upper)}/>
+      <path d="${ARM}" transform="translate(240 0) scale(-1 1)" ${fill(color.upper)}/>
+      <path d="M104 156 L136 156 C142 156 145 160 144 166 L141 196 C140 202 135 206 129 206 L111 206 C105 206 100 202 99 196 L96 166 C95 160 98 156 104 156 Z" ${fill(color.waist)}/>
+      <path d="${LEG}" ${fill(color.thigh)}/>
+      <path d="${LEG}" transform="translate(240 0) scale(-1 1)" ${fill(color.thigh)}/>
+    </svg>`;
+  }
+
   function bodyShapeTabHtml(data) {
     const cls = data.classification || {};
     const card = (data.cards || []).find((c) => c.key === "body_shape");
     const label = cls.body_shape?.label || card?.value || "";
     const name = BODY_SHAPE_NAMES[label] || null;
+    const legend = name === "even"
+      ? '<span><i style="background:#34C759"></i>上半身、腰腹脂肪分布均匀</span>'
+      : name === "apple"
+        ? '<span><i style="background:#FF3B30"></i>脂肪主要堆积在腹部</span>'
+        : name === "pear"
+          ? '<span><i style="background:#FFCC00"></i>脂肪主要堆积在腰腹与大腿</span>'
+          : "";
     return (name
       ? `<div class="card apple-chart-card body-shape-hero">
-      <img class="body-shape-full" src="/static/bodyimg/body_shape_${name}.svg" alt="${escapeHtml(label)}"><strong>${escapeHtml(label)}</strong>
+      ${bodyShapeFigureHtml(name)}<strong>${escapeHtml(label)}</strong>
+      ${legend ? `<p class="body-shape-legend">${legend}</p>` : ""}
     </div>`
-      : `<div class="card body-reading-card"><p>这次测量没有写入身体形态结果，因此暂不显示形态贴图。体脂秤完成测量后，华为运动健康会补充该数据。</p></div>`)
+      : `<div class="card body-reading-card"><p>这次测量没有写入身体形态结果，因此暂不显示形态模型。体脂秤完成测量后，华为运动健康会补充该数据。</p></div>`)
       + `<div class="section-head"><h2>结果解读</h2></div>
     <div class="card body-reading-card"><p>${escapeHtml(BODY_READINGS.body_shape)}</p></div>`;
   }
@@ -8074,6 +8240,7 @@
       <div class="body-data-content">${content}</div>
       <p class="card-note">数据来自华为体脂秤，经本机数据库同步；结果仅供参考，不作为医疗诊断依据。</p>
     </div>`;
+    bindChartScrubs(body);
     body.querySelectorAll("[data-body-data-tab]").forEach((btn) => {
       btn.onclick = () => {
         if (detailState) detailState.bodyDataTab = btn.dataset.bodyDataTab;
@@ -8364,6 +8531,7 @@
         <div class="card body-reading-card"><p>${escapeHtml(BODY_READINGS[key] || "该指标暂无结果解读。")}</p></div>`;
     }
     content.innerHTML = html;
+    bindChartScrubs(content);
     content.scrollTop = 0;
   }
 
