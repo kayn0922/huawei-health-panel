@@ -6684,10 +6684,20 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 .body-metric-dialog .training-info-scroll > * { flex-shrink: 0; }
 .body-metric-dialog .body-silhouette-card { padding: 8px; }
 
-/* 肝脏脂肪研究（沿用之前版本的展示样式） */
-.liver-risk-card .scrub-main-row { align-items: baseline; }
-.liver-risk-bar { position: relative; height: 8px; margin: 12px 0 5px; border-radius: 5px; background: linear-gradient(90deg, #34C759 0 39%, #FF9500 39% 69%, #FF3B30 69% 100%); }
-.liver-pointer { position: absolute; top: -5px; width: 3px; height: 18px; margin-left: -1.5px; border-radius: 2px; background: var(--text-1); box-shadow: 0 0 0 2px var(--surface-solid); }
-.liver-risk-legend { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-3); }
-.liver-stat-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--text-2); }
-.liver-stat-row strong { font-size: 14px; color: var(--apple-orange); }
+/* 肝脏脂肪研究：风险摘要、解读与近期统计 */
+.liver-risk-card { padding: 16px; }
+.liver-risk-card .scrub-main-row { align-items: baseline; justify-content: space-between; }
+.liver-risk-bar { position: relative; height: 6px; margin: 14px 0 7px; border-radius: 5px; background: linear-gradient(90deg, #63B65D 0 33.33%, #F5A000 33.33% 66.66%, #D94A4A 66.66% 100%); }
+.liver-pointer { position: absolute; top: -5px; width: 3px; height: 16px; margin-left: -1.5px; border-radius: 2px; background: var(--text-1); box-shadow: 0 0 0 2px var(--surface-solid); }
+.liver-risk-legend { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-2); }
+.liver-score-line { margin: 14px 0 12px; font-size: 13px; color: var(--text-2); }
+.liver-score-line strong { color: var(--text-1); font-size: 16px; }
+.liver-interpretation { padding: 12px; border-radius: 12px; background: var(--surface-2); }
+.liver-interpretation strong { font-size: 13px; }
+.liver-interpretation p { margin: 6px 0; color: var(--text-2); font-size: 13px; line-height: 1.55; }
+.liver-interpretation small { color: var(--text-3); font-size: 10px; }
+.liver-stat-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 0; }
+.liver-stat-row > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.liver-stat-row > div + div { border-left: 1px solid var(--border); padding-left: 10px; }
+.liver-stat-row small { color: var(--text-3); font-size: 10px; }
+.liver-stat-row strong { color: var(--text-1); font-size: 14px; line-height: 1.25; }

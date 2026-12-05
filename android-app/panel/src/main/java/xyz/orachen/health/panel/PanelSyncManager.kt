@@ -142,9 +142,8 @@ internal object PanelSyncManager {
 
     @Synchronized
     /**
-     * Huawei Research only refreshes its HealthKit subscription when its UI is
-     * opened. Starting the datacenter service alone is not enough, so launch the
-     * app briefly and then bring the panel back to the front.
+     * Huawei Research refreshes its HealthKit subscription when its UI opens.
+     * Launch it briefly, then restore the panel to the foreground.
      */
     private fun primeResearchApp(context: Context) {
         val research = "com.huawei.study.hiresearch/com.huawei.hiresearch.ui.view.activity.SplashActivity"
@@ -167,7 +166,6 @@ internal object PanelSyncManager {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (runCatching { context.startActivity(launchIntent) }.isFailure) return
         }
-        // Return to the panel after the research app has initialised its sync.
         Handler(Looper.getMainLooper()).postDelayed({ amStart(panel) }, 2000L)
     }
 
