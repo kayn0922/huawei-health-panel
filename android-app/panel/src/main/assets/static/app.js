@@ -8000,12 +8000,14 @@
   function bodyShapeTabHtml(data) {
     const cls = data.classification || {};
     const card = (data.cards || []).find((c) => c.key === "body_shape");
-    const label = cls.body_shape?.label || card?.value || "—";
-    const name = BODY_SHAPE_NAMES[label] || "even";
-    return `<div class="card apple-chart-card body-shape-hero">
+    const label = cls.body_shape?.label || card?.value || "";
+    const name = BODY_SHAPE_NAMES[label] || null;
+    return (name
+      ? `<div class="card apple-chart-card body-shape-hero">
       <img class="body-shape-full" src="/static/bodyimg/body_shape_${name}.svg" alt="${escapeHtml(label)}"><strong>${escapeHtml(label)}</strong>
-    </div>
-    <div class="section-head"><h2>结果解读</h2></div>
+    </div>`
+      : `<div class="card body-reading-card"><p>这次测量没有写入身体形态结果，因此暂不显示形态贴图。体脂秤完成测量后，华为运动健康会补充该数据。</p></div>`)
+      + `<div class="section-head"><h2>结果解读</h2></div>
     <div class="card body-reading-card"><p>${escapeHtml(BODY_READINGS.body_shape)}</p></div>`;
   }
 
