@@ -7516,27 +7516,15 @@
     const anatomy = window.BODY_ANATOMY_PATHS || {};
     const pathGroup = (paths, cls, style) =>
       `<g class="${cls}"${style ? ` style="${style}"` : ""}>${(paths || []).map((d) => `<path d="${d}"/>`).join("")}</g>`;
-    // 华为 APP 按部位数值大小着色：脂肪为橙色系、骨骼肌为绿色系，
-    // 数值越高颜色越深。用名次比例归一化，避免 limbs 天生偏小导致全浅色。
-    const nums = parts.map((p) => Number(valueOf(p))).filter(Number.isFinite);
-    const sorted = [...new Set(nums)].sort((a, b) => a - b);
-    const ratio = (part) => {
-      const value = Number(valueOf(part));
-      if (!Number.isFinite(value) || sorted.length <= 1) return 0.5;
-      const at = sorted.indexOf(value);
-      return at < 0 ? 0.5 : at / (sorted.length - 1);
-    };
-    const hue = isFat ? 26 : 148;
-    const sat = isFat ? 78 : 52;
-    const dark = getTheme() === "dark";
-    const lLow = dark ? 34 : 76;
-    const lHigh = dark ? 62 : 38;
-    const partColor = (part) => {
-      const l = lLow + (lHigh - lLow) * ratio(part);
-      return `hsl(${hue} ${sat}% ${l.toFixed(1)}%)`;
-    };
+    // Huawei legend is discrete: low=blue, normal=green, high=orange.
+    // Keep anatomy geometry and labels unchanged; only map the existing grade tone to color.
+    const segmentColor = (part) => ({
+      low: "#bbdcff",
+      normal: "#d0eacd",
+      high: "#ffd5b2",
+    }[part.status_tone] || "#d0eacd");
     const segmentGroups = parts.map((part) =>
-      pathGroup(anatomy[part.key], "bc-anat-seg", `--bc-color:${partColor(part)}`)
+      pathGroup(anatomy[part.key], "bc-anat-seg", `--bc-color:${segmentColor(part)}`)
     ).join("");
     const callouts = parts.map((part) => {
       const { line, x, y, mirror } = BODY_SEGMENT_ART[part.key];
