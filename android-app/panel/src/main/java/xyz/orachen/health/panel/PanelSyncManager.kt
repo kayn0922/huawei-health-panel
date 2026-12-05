@@ -153,9 +153,12 @@ internal object PanelSyncManager {
         if (runCatching { context.startActivity(launchIntent) }.isFailure) return
         val activity = context as? Activity ?: return
         Handler(Looper.getMainLooper()).postDelayed({
-            val am = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            runCatching { am?.moveTaskToFront(activity.taskId, 0) }
-        }, 1200L)
+            val moved = runCatching { activity.moveTaskToFront() }.isSuccess
+            if (!moved) {
+                val am = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                runCatching { am?.moveTaskToFront(activity.taskId, 0) }
+            }
+        }, 2000L)
     }
 
     fun onAppStart(context: Context) {

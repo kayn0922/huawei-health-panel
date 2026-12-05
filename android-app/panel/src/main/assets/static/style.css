@@ -6626,6 +6626,8 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 }
 
 .wo-te-rows .kv-row:first-child {
+  border-top: none;
+}
 
 /* -------------------------------------------------------------------------
    原版身体详情页：点击卡片进入单项圆环 / 历史 / 解读弹层
