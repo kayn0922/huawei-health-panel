@@ -153,8 +153,10 @@ internal object PanelSyncManager {
         if (runCatching { context.startActivity(launchIntent) }.isFailure) return
         val activity = context as? Activity ?: return
         Handler(Looper.getMainLooper()).postDelayed({
-            val moved = runCatching { activity.moveTaskToFront() }.isSuccess
-            if (!moved) {
+            val front = Intent(activity.applicationContext, PanelActivity::class.java)
+            front.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            val reordered = runCatching { activity.applicationContext.startActivity(front) }.isSuccess
+            if (!reordered) {
                 val am = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
                 runCatching { am?.moveTaskToFront(activity.taskId, 0) }
             }
