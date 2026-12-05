@@ -1,7 +1,11 @@
 package xyz.orachen.health.panel
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import com.chaquo.python.PyException
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
@@ -137,6 +141,23 @@ internal object PanelSyncManager {
     }
 
     @Synchronized
+    /**
+     * Huawei Research only refreshes its HealthKit subscription when its UI is
+     * opened. Starting the datacenter service alone is not enough, so launch the
+     * app briefly and then bring the panel back to the front.
+     */
+    private fun primeResearchApp(context: Context) {
+        val launchIntent = context.packageManager
+            .getLaunchIntentForPackage("com.huawei.study.hiresearch") ?: return
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(launchIntent) }.isFailure) return
+        val activity = context as? Activity ?: return
+        Handler(Looper.getMainLooper()).postDelayed({
+            val am = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            runCatching { am?.moveTaskToFront(activity.taskId, 0) }
+        }, 1200L)
+    }
+
     fun onAppStart(context: Context) {
         val appContext = context.applicationContext
         if (!initialized) {
@@ -152,6 +173,7 @@ internal object PanelSyncManager {
         val cur = currentState(appContext)
         if (!cur.autoSyncOnOpen || cur.busy) return
 
+        primeResearchApp(context)
         startSync(appContext, forceRecoverKey = false, trigger = SyncTrigger.AUTO)
     }
 

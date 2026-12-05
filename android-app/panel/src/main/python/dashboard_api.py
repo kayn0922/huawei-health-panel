@@ -52,7 +52,7 @@ def _safe_float_or(val: Any, fallback: float) -> float:
 
 
 def _avg(vals: list[float | int | None], ndigits: int = 2) -> float | None:
-    clean = [float(v) for v in vals if v is not None]
+    clean = [v for v in (_safe_float(x, None) for x in vals) if v is not None]
     if not clean:
         return None
     return round(sum(clean) / len(clean), ndigits)
@@ -98,12 +98,13 @@ def _safe_json_dict(raw: str | None) -> dict[str, Any]:
 
 def _calc_workout_load(w: dict[str, Any], dyn: dict[str, Any]) -> float:
     lp = dyn.get("training_load")
-    if lp is not None and float(lp) > 0:
-        return float(lp)
+    lp_v = _safe_float(lp, 0.0)
+    if lp_v > 0:
+        return lp_v
     dur_min = _safe_float_or(w.get("duration_s"), 0.0) / 60.0
     if dur_min <= 0:
         return 0.0
-    hr = float(w.get("hr_avg") or 130.0)
+    hr = _safe_float_or(w.get("hr_avg"), 130.0)
     return round(dur_min * max(0.3, (hr - 60.0) / 130.0) * 1.1, 1)
 
 
@@ -117,7 +118,7 @@ def _compute_training_series(con) -> list[dict[str, Any]]:
             d = str(r["date"])
             dates_seen.add(d)
             if r["training_load"] is not None:
-                load_by_date[d] = round(float(r["training_load"]), 1)
+                load_by_date[d] = round(_safe_float_or(r["training_load"], 0.0), 1)
     else:
         for r in con.execute("SELECT date FROM daily_summary ORDER BY date ASC;"):
             dates_seen.add(str(r["date"]))
@@ -147,7 +148,7 @@ def _compute_training_series(con) -> list[dict[str, Any]]:
     cur = min_d
     while cur <= max_d:
         ds = str(cur)
-        ld = round(float(load_by_date.get(ds, 0.0)), 1)
+        ld = round(_safe_float_or(load_by_date.get(ds, 0.0), 0.0), 1)
         ctl = ctl + (ld - ctl) / 42.0
         atl = atl + (ld - atl) / 7.0
         tsb = ctl - atl
@@ -734,7 +735,7 @@ def _compute_recent_trends(rows_30d: list[dict[str, Any]], latest_date: str) -> 
         v = r.get("hrv_avg")
         if v is None:
             v = r.get("hrv_last")
-        return float(v) if v is not None else None
+        return _safe_float(v, None)
 
     specs = [
         ("heart_rate", "静息心率", lambda r: r.get("hr_rest"), "down", lambda v: f"{round(v, 1)} 次/分", 0.8),
@@ -1044,7 +1045,7 @@ def _compute_summary_highlights(
 def _median(vals: list[float]) -> float | None:
     if not vals:
         return None
-    s = sorted(float(v) for v in vals)
+    s = sorted(v for v in (_safe_float(x, None) for x in vals) if v is not None)
     n = len(s)
     mid = n // 2
     return s[mid] if n % 2 == 1 else (s[mid - 1] + s[mid]) / 2.0
@@ -1054,7 +1055,7 @@ def _percentile(sorted_vals: list[float], pct: float) -> float | None:
     if not sorted_vals:
         return None
     idx = max(0, min(len(sorted_vals) - 1, int(round((len(sorted_vals) - 1) * pct))))
-    return float(sorted_vals[idx])
+    return _safe_float_or(sorted_vals[idx], 0.0)
 
 
 def _pick_day_hrv(r: dict[str, Any] | None) -> float | None:
@@ -1062,8 +1063,8 @@ def _pick_day_hrv(r: dict[str, Any] | None) -> float | None:
         return None
     v = r.get("hrv_avg") if r.get("hrv_avg") is not None else r.get("hrv_last")
     if v is None and r.get("hrv_min") is not None and r.get("hrv_max") is not None:
-        v = (float(r["hrv_min"]) + float(r["hrv_max"])) / 2.0
-    return float(v) if v is not None else None
+        v = (_safe_float_or(r["hrv_min"], 0.0) + _safe_float_or(r["hrv_max"], 0.0)) / 2.0
+    return _safe_float(v, None)
 
 
 def _compute_readiness(
@@ -1090,13 +1091,13 @@ def _compute_readiness(
 
         hrv_cur = _pick_day_hrv(cur)
         if hrv_cur is None and night_ref and night_ref.get("avg_hrv") is not None:
-            hrv_cur = float(night_ref["avg_hrv"])
+            hrv_cur = _safe_float(night_ref["avg_hrv"], None)
         if hrv_cur is None:
             hrv_cur = _pick_day_hrv(prev_r)
         hrv_hist = sorted(v for v in (_pick_day_hrv(x) for x in hist) if v is not None)
 
-        rhr_cur = float(cur["hr_rest"]) if cur.get("hr_rest") is not None else (float(prev_r["hr_rest"]) if prev_r.get("hr_rest") is not None else None)
-        rhr_hist = [float(x["hr_rest"]) for x in hist if x.get("hr_rest") is not None]
+        rhr_cur = _safe_float(cur["hr_rest"], None) if cur.get("hr_rest") is not None else (_safe_float(prev_r["hr_rest"], None) if prev_r.get("hr_rest") is not None else None)
+        rhr_hist = [v for v in (_safe_float(x["hr_rest"], None) for x in hist if x.get("hr_rest") is not None) if v is not None]
 
         slp_tot = cur.get("sleep_total_min")
         slp_deep = cur.get("sleep_deep_min")
@@ -1148,11 +1149,11 @@ def _compute_readiness(
             })
             meta.update({"rhr": rhr_cur, "med_rhr": med_rhr, "diff_rhr": diff_rhr})
 
-        if slp_tot is not None and float(slp_tot) > 0:
-            tot_m = float(slp_tot)
+        if _safe_float(slp_tot, 0.0) > 0:
+            tot_m = _safe_float_or(slp_tot, 0.0)
             dur_sc = min(98.0, (tot_m / 450.0) * 84.0)
-            rest_share = ((float(slp_deep or 0) + float(slp_rem or 0)) / max(tot_m, 1.0)) * 100.0
-            arch_sc = float(slp_score_raw) if slp_score_raw is not None else min(96.0, 58.0 + rest_share * 0.85)
+            rest_share = ((_safe_float_or(slp_deep, 0.0) + _safe_float_or(slp_rem, 0.0)) / max(tot_m, 1.0)) * 100.0
+            arch_sc = _safe_float_or(slp_score_raw, min(96.0, 58.0 + rest_share * 0.85))
             s_slp = int(round(max(30.0, min(99.0, 0.65 * dur_sc + 0.35 * arch_sc))))
             factors.append({
                 "key": "sleep",
@@ -1160,14 +1161,14 @@ def _compute_readiness(
                 "score": s_slp,
                 "weight": 0.25,
                 "display": _fmt_hm_cn(tot_m),
-                "delta": f"评分 {int(round(slp_score_raw))}" if slp_score_raw is not None else f"深/REM {round(rest_share)}%",
+                "delta": f"评分 {int(round(_safe_float_or(slp_score_raw, 0.0)))}" if slp_score_raw is not None else f"深/REM {round(rest_share)}%",
                 "color": "#5856D6" if s_slp >= 72 else ("#FF9F0A" if s_slp >= 55 else "#FF3B30"),
             })
             meta.update({"sleep_min": tot_m, "sleep_score": slp_score_raw})
 
         if tr_row:
-            acwr = float(tr_row.get("acwr") or 1.0)
-            tsb = float(tr_row.get("tsb") or 0.0)
+            acwr = _safe_float_or(tr_row.get("acwr"), 1.0)
+            tsb = _safe_float_or(tr_row.get("tsb"), 0.0)
             if 0.78 <= acwr <= 1.25 and tsb >= -10.0:
                 s_load = 88
             elif acwr <= 1.38 and tsb >= -16.0:
@@ -1222,7 +1223,7 @@ def _compute_readiness(
     hrv_3d_drop = bool(
         len(recent3_hrv_clean) == 3
         and meta.get("med_hrv")
-        and sum(recent3_hrv_clean) / 3.0 < float(meta["med_hrv"]) - 3.0
+        and sum(recent3_hrv_clean) / 3.0 < _safe_float_or(meta["med_hrv"], 0.0) - 3.0
     )
 
     if (acwr is not None and acwr > 1.48) or (tsb is not None and tsb < -16 and (diff_rhr >= 3.0 or hrv_3d_drop)):
@@ -1303,8 +1304,8 @@ def _compute_weekly_coach(
 
     tr_cur = [pt for pt in tr_series if w_cur_start <= pt["date"] <= latest_date]
     tr_prev = [pt for pt in tr_series if w_prev_start <= pt["date"] <= w_prev_end]
-    load_7d = round(sum(float(pt.get("load") or 0) for pt in tr_cur), 0)
-    prev_load_7d = round(sum(float(pt.get("load") or 0) for pt in tr_prev), 0)
+    load_7d = round(sum(_safe_float_or(pt.get("load"), 0.0) for pt in tr_cur), 0)
+    prev_load_7d = round(sum(_safe_float_or(pt.get("load"), 0.0) for pt in tr_prev), 0)
     load_delta_pct = round(((load_7d - prev_load_7d) / prev_load_7d) * 100.0, 1) if prev_load_7d > 0 else None
 
     tips: list[str] = []
@@ -1356,9 +1357,9 @@ def _compute_workout_biomechanics(
     is_cycling = sport_id in (259, 260) or ("骑" in sport_name)
     is_swimming = sport_id in (262, 266) or ("泳" in sport_name)
 
-    dur_s = float(row.get("duration_s") or 0)
-    dist_m = float(row.get("distance_m") or 0)
-    hr_avg = float(row.get("hr_avg") or 0)
+    dur_s = _safe_float_or(row.get("duration_s"), 0.0)
+    dist_m = _safe_float_or(row.get("distance_m"), 0.0)
+    hr_avg = _safe_float_or(row.get("hr_avg"), 0.0)
     if hr_avg <= 30 and hr_samples:
         hr_avg = sum(v for _, v in hr_samples) / len(hr_samples)
     if dur_s < 180 or dist_m < 300 or hr_avg <= 30:
@@ -1389,7 +1390,7 @@ def _compute_workout_biomechanics(
                 for idx in range(1, len(pts_seg)):
                     sd += _haversine_m(pts_seg[idx - 1][1], pts_seg[idx - 1][2], pts_seg[idx][1], pts_seg[idx][2])
                 dt_min = (int(pts_seg[-1][0]) - int(pts_seg[0][0])) / 60000.0
-                hrs = [float(p[4]) for p in pts_seg if len(p) > 4 and p[4] is not None and float(p[4]) > 35]
+                hrs = [v for v in (_safe_float(p[4], None) for p in pts_seg if len(p) > 4) if v is not None and v > 35]
                 if not hrs and hr_samples:
                     s_t, e_t = int(pts_seg[0][0]), int(pts_seg[-1][0])
                     hrs = [hv for ts, hv in hr_samples if s_t <= ts <= e_t]
@@ -1410,14 +1411,14 @@ def _compute_workout_biomechanics(
     # Fallback: Splits halves when GPS HR track wasn't embedded
     if decoupling_pct is None and len(splits) >= 2:
         min_split_sd = 2500.0 if is_swimming else 25000.0
-        full_sp = [s for s in splits if float(s.get("sp") or 0) > 0 and float(s.get("sd") or 0) >= min_split_sd]
+        full_sp = [s for s in splits if _safe_float_or(s.get("sp"), 0.0) > 0 and _safe_float_or(s.get("sd"), 0.0) >= min_split_sd]
         if len(full_sp) >= 2:
             mid_i = len(full_sp) // 2
             sp1, sp2 = full_sp[:mid_i], full_sp[mid_i:]
 
             def _sp_stats(grp: list[dict[str, Any]]) -> tuple[float | None, float | None]:
-                paces = [float(x["sp"]) for x in grp]
-                hrs = [float(x["shr"]) for x in grp if x.get("shr") and float(x["shr"]) > 35]
+                paces = [_safe_float_or(x["sp"], 0.0) for x in grp]
+                hrs = [v for v in (_safe_float(x.get("shr"), None) for x in grp) if v is not None and v > 35]
                 avg_p = sum(paces) / len(paces)
                 spd_m_min = (1000.0 / avg_p) * 60.0 if avg_p > 0 else 0
                 if not hrs or spd_m_min <= 0:
@@ -1478,7 +1479,7 @@ def _compute_workout_biomechanics(
     drift_rows: list[dict[str, Any]] = []
 
     def _add_drift(items: list[dict[str, Any]], key: str, label: str, unit: str, digits: int, lower_better: bool | None) -> None:
-        vals = [float(x[key]) for x in items if x.get(key) is not None]
+        vals = [v for v in (_safe_float(x[key], None) for x in items if x.get(key) is not None) if v is not None]
         if len(vals) < 6:
             return
         k = max(2, len(vals) // 3)
@@ -3056,8 +3057,8 @@ def _hrv_val(r: dict[str, Any]) -> float | None:
     if v is None:
         v = r.get("hrv_last")
     if v is None and r.get("hrv_min") is not None and r.get("hrv_max") is not None:
-        v = (float(r["hrv_min"]) + float(r["hrv_max"])) / 2.0
-    return float(v) if v is not None else None
+        v = (_safe_float_or(r["hrv_min"], 0.0) + _safe_float_or(r["hrv_max"], 0.0)) / 2.0
+    return _safe_float(v, None)
 
 
 def get_metric_detail(

@@ -6574,6 +6574,8 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
   font-size: 13px; padding: 4px 6px; cursor: pointer;
 }
 .browse-vis-toggle {
+  display: inline-block;
+  box-sizing: border-box;
   flex: 0 0 auto;
   width: 46px; height: 28px; border-radius: 999px;
   border: 0; padding: 3px; cursor: pointer;
@@ -6630,6 +6632,8 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
    ------------------------------------------------------------------------- */
 .bc-metric-tile.is-clickable,
 .bc-score-card.is-clickable { cursor: pointer; position: relative; }
+/* button 默认居中会打乱指标数字/单位的基线，恢复原版 div 的左对齐排版 */
+.bc-metric-tile.is-clickable { text-align: left; width: 100%; font: inherit; }
 .bc-metric-tile.is-clickable:active,
 .bc-score-card.is-clickable:active { transform: scale(.985); }
 .body-metric-dialog .glass-modal-surface { max-height: min(88dvh, 720px); }
@@ -6638,3 +6642,11 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 }
 .body-metric-dialog .training-info-scroll > * { flex-shrink: 0; }
 .body-metric-dialog .body-silhouette-card { padding: 8px; }
+
+/* 肝脏脂肪研究（沿用之前版本的展示样式） */
+.liver-risk-card .scrub-main-row { align-items: baseline; }
+.liver-risk-bar { position: relative; height: 8px; margin: 12px 0 5px; border-radius: 5px; background: linear-gradient(90deg, #34C759 0 39%, #FF9500 39% 69%, #FF3B30 69% 100%); }
+.liver-pointer { position: absolute; top: -5px; width: 3px; height: 18px; margin-left: -1.5px; border-radius: 2px; background: var(--text-1); box-shadow: 0 0 0 2px var(--surface-solid); }
+.liver-risk-legend { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-3); }
+.liver-stat-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--text-2); }
+.liver-stat-row strong { font-size: 14px; color: var(--apple-orange); }

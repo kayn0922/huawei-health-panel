@@ -182,7 +182,7 @@ class PanelActivity : ComponentActivity() {
                 if (!isDestroyed && !isFinishing) pushSyncStateToWeb(state)
             }
         }
-        PanelSyncManager.onAppStart(applicationContext)
+        PanelSyncManager.onAppStart(this)
     }
 
     override fun onStop() {

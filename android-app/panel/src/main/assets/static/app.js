@@ -3796,7 +3796,7 @@
         ${levels.length ? `<div class="liver-stat-row"><span>近 3 个月</span><strong>${low === high ? fmtNum(low, 1) : `${fmtNum(low, 1)} – ${fmtNum(high, 1)}`} 级</strong><span>共 ${fmtNum(measureCount, 0)} 次测量</span></div>` : ""}
       </div>
       ${rows ? `<div class="section-head"><h2>测量明细</h2><span>最近 12 次</span></div><div class="card"><div class="kv-list">${rows}</div></div>` : ""}
-      <p class="card-note">数据来自华为创新研究「${data.metric === "research_fatty_liver" ? "脂肪肝研究" : "肝脏脂肪研究"}」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。本研究提供的测量数据和结果仅供参考，不作为医疗诊断依据。</p>
+      <p class="card-note">数据来自华为创新研究「肝脏脂肪研究」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。本研究提供的测量数据和结果仅供参考，不作为医疗诊断依据。</p>
     `;
   }
 
@@ -7840,12 +7840,16 @@
     body_type: "您的身材匀称，肌肉和脂肪含量都很适中。美观的身形，让您让人多有气质。保持膳食多样性和营养元素均衡摄入，坚持适量运动，有助于保持体形。",
     body_shape: "坚持有氧运动，有助于保持匀称身材。身体形态是指根据脂肪在身体各部位的分布，给出的体型的形象表达；脂肪分布均匀 – 匀称型，脂肪在腹部堆积 – 苹果型，脂肪在大腿堆积 – 梨型。苹果型有更高的中心型肥胖或隐性肥胖风险。",
   };
+  // 九宫格只使用官方的 9 种身体类型，避免别名造成重复贴图。
   const BODY_TYPE_NAMES = {
-    "隐性肥胖型": "hidden_obese", "隐形肥胖型": "hidden_obese", "肥胖型": "obese",
-    "偏肌肉型": "muscular", "肌肉发达型": "muscle_developed",
+    "隐性肥胖型": "hidden_obese", "肥胖型": "obese", "偏肌肉型": "muscular",
     "运动不足型": "inactive", "标准型": "standard", "标准肌肉型": "standard_muscular",
-    "偏瘦型": "thin", "偏瘦肌肉型": "thin_muscular",
-    "微胖型": "obese", "偏胖型": "obese", "肥胖肌肉型": "muscle_developed",
+    "偏瘦型": "thin", "偏瘦肌肉型": "thin_muscular", "肌肉发达型": "muscle_developed",
+  };
+  // v1.1.1 数据库使用了另一组同义名称；仅用于定位高亮，不参与九宫格渲染。
+  const BODY_TYPE_ALIASES = {
+    "隐形肥胖型": "hidden_obese", "微胖型": "obese", "偏胖型": "obese",
+    "肥胖肌肉型": "muscle_developed", "偏胖肌肉型": "muscular",
   };
   const BODY_SHAPE_NAMES = { "匀称型": "even", "苹果型": "apple", "梨型": "pear" };
 
@@ -7970,10 +7974,10 @@
     const cls = data.classification || {};
     const card = (data.cards || []).find((c) => c.key === "body_type");
     const label = cls.body_type?.label || card?.value || "—";
-    const name = BODY_TYPE_NAMES[label] || "standard";
+    const name = BODY_TYPE_NAMES[label] || BODY_TYPE_ALIASES[label] || "standard";
     const img = (n, active) => `/static/bodyimg/${n}_${active ? "on" : "off"}.png`;
     const cells = Object.entries(BODY_TYPE_NAMES).map(([text, key]) => {
-      const active = text === label;
+      const active = key === name;
       return `<span class="body-type-cell${active ? " is-active" : ""}" title="${escapeHtml(text)}">
         <img class="body-type-figure" src="${img(key, active)}" alt="${escapeHtml(text)}"><small>${escapeHtml(text)}</small></span>`;
     }).join("");
