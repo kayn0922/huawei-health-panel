@@ -6709,10 +6709,12 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
 .liver-interpretation strong { font-size: 13px; }
 .liver-interpretation p { margin: 6px 0; color: var(--text-2); font-size: 13px; line-height: 1.55; }
 .liver-interpretation small { color: var(--text-3); font-size: 10px; }
-.liver-stat-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 0; }
+.liver-trend-card { padding: 12px 8px 8px; }
+.liver-stat-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 auto 4px; max-width: 520px; }
 .liver-stat-row > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .liver-stat-row > div + div { border-left: 1px solid var(--border); padding-left: 10px; }
 .liver-stat-row small { color: var(--text-3); font-size: 10px; }
 .liver-stat-row strong { color: var(--text-1); font-size: 14px; line-height: 1.25; }
-.liver-trend-chart { width: min(100%, 430px); height: auto; aspect-ratio: 360 / 260; display: block; margin: 0 auto; }
-.liver-risk-card .chart-scrub-wrap { max-width: 390px; margin: 0 auto; }
+.liver-trend-chart { width: min(100%, 520px); height: auto; aspect-ratio: 460 / 270; display: block; margin: 0 auto; }
+.liver-trend-chart + .chart-scrub-tip { max-width: 520px; }
+.liver-trend-card .chart-scrub-wrap { max-width: 520px; margin: 0 auto; }

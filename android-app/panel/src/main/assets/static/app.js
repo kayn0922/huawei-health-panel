@@ -3796,8 +3796,6 @@
     body.dataset.mountedMetric = data.metric;
     const samples = (data.samples || []).filter(row => Number.isFinite(Number(row.value)));
     const details = (data.details || []).filter(row => Number.isFinite(Number(row.value)));
-    const chartStart = Date.now() - 30 * 86400000;
-    const points = samples.filter(row => Number(row.time) >= chartStart).slice(-120);
     const latest = samples.at(-1);
     const latestDetail = details.at(-1);
     // The daily sample is stamped at 00:00; the official card shows the actual
@@ -3822,20 +3820,22 @@
     // always reserving the full 0-10 research range.
     const dataSpan = levels.length ? Math.max(high - low, 0.6) : 6;
     const padding = Math.max(0.4, dataSpan * 0.18);
-    const chartMin = Math.max(0, Number(((low ?? 3) - padding).toFixed(1)));
-    const chartMax = Math.min(10, Number(((high ?? 7) + padding).toFixed(1)));
+    // Match Huawei's 3-month chart: fixed 0–10 scale and individual open-circle samples.
+    const chartStart = statsStart;
+    const chartEnd = Date.now();
+    const points = recent;
+    const chartMin = 0;
+    const chartMax = 10;
     const chartTop = 18;
-    const chartBottom = 216;
-    const y = value => chartBottom - (Math.max(chartMin, Math.min(chartMax, Number(value))) - chartMin)
+    const chartBottom = 212;
+    const y = value => chartBottom - Math.max(chartMin, Math.min(chartMax, Number(value)))
       * (chartBottom - chartTop) / (chartMax - chartMin);
-    const chartX0 = 42;
-    const chartX1 = 320;
+    const chartX0 = 72;
+    const chartX1 = 426;
     const plot = points.map(row => [
-      chartX0 + (chartX1 - chartX0) * Math.max(0, Math.min(1, (Number(row.time) - chartStart) / (30 * 86400000))), y(row.value),
+      chartX0 + (chartX1 - chartX0) * Math.max(0, Math.min(1, (Number(row.time) - chartStart) / (chartEnd - chartStart))), y(row.value),
     ]);
-    const paths = plot.map(([x, py]) => x.toFixed(1) + "," + py.toFixed(1)).join(" ");
-    const tickLevels = [...new Set([chartMin, chartMax, 4, 7]
-      .filter(level => level >= chartMin && level <= chartMax))].sort((a, b) => a - b);
+    const tickLevels = [0, 4, 7, 10];
     const trendDelta = levels.length > 1 ? levels.at(-1) - levels[0] : null;
     const trendLabel = trendDelta == null ? "样本积累中" : trendDelta > 0.2 ? "上升" : trendDelta < -0.2 ? "下降" : "平稳";
     const recentDetails = details.filter(row => row.time > statsStart);
@@ -3868,25 +3868,23 @@
         : '<p class="card-note">暂无肝脏脂肪评估结果</p>'}
       </div>
       <div class="section-head"><h2>最近 3 个月数据</h2></div>
-      ${levels.length ? `<div class="card apple-chart-card liver-stat-row"><div><small>总风险趋势</small><strong>${trendLabel}</strong></div><div><small>肝脏脂肪等级</small><strong>${low === high ? fmtNum(low, 1) : `${fmtNum(low, 1)} – ${fmtNum(high, 1)}`}</strong></div><div><small>测量次数</small><strong>${fmtNum(measureCount, 0)}</strong></div></div>` : ""}
-      <div class="section-head"><h2>肝脏脂肪等级趋势</h2></div>
-      ${latest ? `<div class="card apple-chart-card" data-chart-id="${liverChartId}" style="position:relative">
+      ${latest ? `<div class="card apple-chart-card liver-trend-card" data-chart-id="${liverChartId}" style="position:relative">
+        ${levels.length ? `<div class="liver-stat-row"><div><small>总风险趋势</small><strong>${trendLabel}</strong></div><div><small>肝脏脂肪等级</small><strong>${low === high ? fmtNum(low, 1) : `${fmtNum(low, 1)} – ${fmtNum(high, 1)}`}</strong></div><div><small>测量次数</small><strong>${fmtNum(measureCount, 0)}</strong></div></div>` : ""}
         <div class="chart-scrub-wrap">
-        <svg class="apple-svg-chart liver-trend-chart" viewBox="0 0 360 260" role="img" aria-label="最近一个月肝脏脂肪等级趋势，可滑动查看单次记录">
+        <svg class="apple-svg-chart liver-trend-chart" viewBox="0 0 460 270" role="img" aria-label="最近三个月肝脏脂肪等级测量点，空心圆表示单次测量">
           <rect x="${chartX0}" y="${y(4)}" width="${chartX1-chartX0}" height="${chartBottom-y(4)}" fill="var(--apple-green)" opacity=".10"/>
           <rect x="${chartX0}" y="${y(7)}" width="${chartX1-chartX0}" height="${y(4)-y(7)}" fill="var(--apple-orange)" opacity=".13"/>
           <rect x="${chartX0}" y="${chartTop}" width="${chartX1-chartX0}" height="${y(7)-chartTop}" fill="var(--apple-red)" opacity=".10"/>
-          ${tickLevels.map((level, index) => `<path d="M${chartX0} ${y(level)}H${chartX1}" fill="none" stroke="var(--border)" stroke-dasharray="${index === 0 || index === tickLevels.length - 1 ? "0" : "3 3"}"/><text x="${chartX0 - 9}" y="${y(level)+4}" text-anchor="end" fill="var(--text-2)" font-size="12">${fmtNum(level, Number.isInteger(level) ? 0 : 1)}</text>`).join("")}
-          <polyline points="${paths}" fill="none" stroke="${latestRisk.color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-          ${plot.map(([px, py], index) => `<circle cx="${px}" cy="${py}" r="3" fill="${liverRisk(points[index].value).color}"/>`).join("")}
+          ${tickLevels.map(level => `<path d="M${chartX0} ${y(level)}H${chartX1}" fill="none" stroke="var(--border)" stroke-dasharray="${level === 0 || level === 10 ? "0" : "2 3"}"/><text x="${chartX1 + 8}" y="${y(level)+4}" text-anchor="start" fill="var(--text-2)" font-size="12">${level}</text>`).join("")}
+          ${plot.map(([px, py], index) => `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="2.3" fill="var(--surface-1)" stroke="${liverRisk(points[index].value).color}" stroke-width="1.2"/>`).join("")}
           ${chartScrubOverlay(chartX0, chartX1, chartTop, chartBottom, "var(--apple-orange)")}
-          <text x="${chartX0}" y="240" text-anchor="start" fill="var(--text-3)" font-size="11">近一个月</text>
-          <text x="${chartX1}" y="240" text-anchor="end" fill="var(--text-3)" font-size="11">${escapeHtml(shortDate(Date.now()))}</text>
+          <text x="${chartX0}" y="246" text-anchor="start" fill="var(--text-3)" font-size="11">${escapeHtml(shortDate(chartStart))}</text>
+          <text x="${chartX1}" y="246" text-anchor="end" fill="var(--text-3)" font-size="11">${escapeHtml(shortDate(Date.now()))}</text>
         </svg>
         <div class="chart-scrub-tip" style="display:none"></div>
         </div>
-        <p class="chart-scrub-hint">按住并左右滑动，查看单次等级数据</p>
-      </div>` : '<div class="card apple-chart-card"><p class="card-note">最近一个月暂无趋势数据</p></div>'}
+        <p class="chart-scrub-hint">空心点表示单次测量，按住并左右滑动可查看具体数值</p>
+      </div>` : '<div class="card apple-chart-card"><p class="card-note">最近三个月暂无趋势数据</p></div>'}
       ${rows ? `<div class="section-head"><h2>测量明细</h2><span>最近 12 次</span></div><div class="card"><div class="kv-list">${rows}</div></div>` : ""}
       <p class="card-note">数据来自华为创新研究「肝脏脂肪研究」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。</p>
     `;
