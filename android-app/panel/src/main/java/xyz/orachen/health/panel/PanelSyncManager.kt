@@ -36,12 +36,9 @@ internal object PanelSyncManager {
     private const val RESEARCH_COMPONENT =
         "$RESEARCH_PACKAGE/com.huawei.hiresearch.ui.view.activity.SplashActivity"
     private const val PANEL_COMPONENT = "xyz.orachen.health.panel/xyz.orachen.health.panel.PanelActivity"
-    private const val KEY_RESEARCH_ATTEMPT_AT = "research_attempt_at"
+    private const val KEY_RESEARCH_LAST_SYNC = "research_last_sync_at"
     /** The research app only resumes long enough to start its sync; 0.3s is enough. */
     private const val QUICK_RETURN_MS = 300L
-    /** Research data is refreshed two or three times a day at most. */
-    private const val RESEARCH_STALE_MS = 8 * 60 * 60 * 1000L
-    private const val RESEARCH_RETRY_GAP_MS = 15 * 60 * 1000L
 
     enum class SyncTrigger { AUTO, PULL, MANUAL }
 
@@ -54,6 +51,9 @@ internal object PanelSyncManager {
         val canLaunchHuaweiHealth: Boolean = false,
         val hasCachedKey: Boolean = false,
         val autoSyncOnOpen: Boolean = true,
+        val researchSyncBusy: Boolean = false,
+        val researchLastSyncAt: Long = 0L,
+        val researchMessage: String? = null,
         val revision: Int = 0,
         val syncResult: String? = null,
         val syncTrigger: String? = null,
@@ -68,6 +68,9 @@ internal object PanelSyncManager {
             put("can_launch_huawei_health", canLaunchHuaweiHealth)
             put("has_cached_key", hasCachedKey)
             put("auto_sync_on_open", autoSyncOnOpen)
+            put("research_sync_busy", researchSyncBusy)
+            put("research_last_sync_at", researchLastSyncAt)
+            put("research_message", researchMessage ?: JSONObject.NULL)
             put("revision", revision)
             put("sync_result", syncResult ?: JSONObject.NULL)
             put("sync_trigger", syncTrigger ?: JSONObject.NULL)
@@ -76,7 +79,7 @@ internal object PanelSyncManager {
     }
 
     private val syncExecutor = Executors.newSingleThreadExecutor()
-    private val silentExecutor = Executors.newSingleThreadExecutor()
+    private val researchExecutor = Executors.newSingleThreadExecutor()
     fun queueFileOperation(operation: () -> Unit) = syncExecutor.execute(operation)
 
     private var initialized = false
@@ -100,10 +103,12 @@ internal object PanelSyncManager {
         val hasKey = KeyCache(appContext).hasKey()
         val autoSync = prefs.getBoolean(KEY_AUTO_SYNC, true)
         val canLaunch = canLaunchHuaweiHealth(appContext)
+        val researchLast = prefs.getLong(KEY_RESEARCH_LAST_SYNC, 0L)
         state = state.copy(
             hasCachedKey = hasKey,
             autoSyncOnOpen = autoSync,
             canLaunchHuaweiHealth = canLaunch,
+            researchLastSyncAt = researchLast,
         )
         return state
     }
@@ -186,26 +191,80 @@ internal object PanelSyncManager {
         runCatching { context.startActivity(intent) }
     }
 
-    /** Age of the newest research database write, or Long.MAX_VALUE when unknown. */
-    private fun researchAgeMs(): Long {
-        val modified = runCatching { PanelExport.researchDatabaseModifiedAt() }.getOrDefault(0L)
-        return if (modified <= 0L) Long.MAX_VALUE else System.currentTimeMillis() - modified
+    /**
+     * Manual-only research sync. Huawei Research pulls HealthKit data only while its UI
+     * is resumed, so the panel visits it for a fraction of a second and comes straight
+     * back. Once the research database is written, the panel imports the fresh summary
+     * and bumps the revision so the visible page reloads.
+     */
+    @Synchronized
+    fun syncResearchData(context: Context): SyncState {
+        val appContext = context.applicationContext
+        val cur = currentState(appContext)
+        if (cur.researchSyncBusy) return cur
+        val pending = cur.copy(
+            researchSyncBusy = true,
+            researchMessage = "正在同步华为创新研究数据…",
+        )
+        updateState(pending)
+        researchExecutor.execute { runResearchSyncWorker(appContext) }
+        return pending
     }
 
-    /**
-     * Huawei Research only syncs HealthKit data while its UI is actually resumed, so the
-     * panel visits it for a fraction of a second and immediately comes back. The visit is
-     * skipped entirely while the research data is fresh, and a short cooldown keeps
-     * repeated launches from flickering.
-     */
-    private fun maybeQuickPrimeResearch(context: Context, userInitiated: Boolean) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val last = prefs.getLong(KEY_RESEARCH_ATTEMPT_AT, 0L)
-        if (System.currentTimeMillis() - last < RESEARCH_RETRY_GAP_MS) return
-        if (!userInitiated && researchAgeMs() < RESEARCH_STALE_MS) return
-        prefs.edit().putLong(KEY_RESEARCH_ATTEMPT_AT, System.currentTimeMillis()).apply()
-        if (!launchResearch(context)) return
-        Handler(Looper.getMainLooper()).postDelayed({ restorePanel(context) }, QUICK_RETURN_MS)
+    private fun runResearchSyncWorker(context: Context) {
+        var restoreScheduled = false
+        try {
+            val before = runCatching { PanelExport.researchDatabaseModifiedAt() }.getOrDefault(0L)
+            if (!launchResearch(context)) throw IllegalStateException("未找到华为创新研究应用")
+            Handler(Looper.getMainLooper()).postDelayed({ restorePanel(context) }, QUICK_RETURN_MS)
+            restoreScheduled = true
+            var changed = false
+            for (round in 1..15) {
+                Thread.sleep(1000)
+                val now = runCatching { PanelExport.researchDatabaseModifiedAt() }.getOrDefault(0L)
+                if (now > before) {
+                    changed = true
+                    break
+                }
+            }
+            val refresh = runCatching { PanelExport.refreshResearchSummary(context) }
+                .getOrDefault(PanelExport.Companion.ResearchRefresh(false, 3))
+            val syncedAt = System.currentTimeMillis()
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putLong(KEY_RESEARCH_LAST_SYNC, syncedAt).apply()
+            synchronized(this) {
+                val updated = currentState(context).copy(
+                    researchSyncBusy = false,
+                    researchLastSyncAt = syncedAt,
+                    researchMessage = when {
+                        refresh.changed -> "研究数据已更新"
+                        refresh.missing > 0 -> "研究数据已检查，${refresh.missing} 个数据源暂不可读"
+                        else -> "研究数据已是最新"
+                    },
+                    revision = state.revision + 1,
+                    syncResult = when {
+                        refresh.missing > 0 -> "partial"
+                        refresh.changed -> "updated"
+                        else -> "unchanged"
+                    },
+                    syncTrigger = "research",
+                )
+                updateState(updated)
+            }
+        } catch (e: Exception) {
+            synchronized(this) {
+                val updated = currentState(context).copy(
+                    researchSyncBusy = false,
+                    researchMessage = "研究数据同步失败：${formatExceptionDetail(e)}",
+                    revision = state.revision + 1,
+                    syncResult = "failed",
+                    syncTrigger = "research",
+                )
+                updateState(updated)
+            }
+        } finally {
+            if (!restoreScheduled) restorePanel(context)
+        }
     }
 
     fun onAppStart(context: Context) {
@@ -223,7 +282,6 @@ internal object PanelSyncManager {
         val cur = currentState(appContext)
         if (!cur.autoSyncOnOpen || cur.busy) return
 
-        silentExecutor.execute { maybeQuickPrimeResearch(appContext, userInitiated = false) }
         startSync(appContext, forceRecoverKey = false, trigger = SyncTrigger.AUTO)
     }
 
@@ -257,9 +315,6 @@ internal object PanelSyncManager {
         )
         updateState(pending)
 
-        if (trigger != SyncTrigger.AUTO) {
-            silentExecutor.execute { maybeQuickPrimeResearch(appContext, userInitiated = true) }
-        }
         syncExecutor.execute {
             runSyncWorker(appContext, forceRecoverKey = forceRecoverKey, trigger = trigger)
         }
@@ -324,40 +379,7 @@ internal object PanelSyncManager {
         }
     }
 
-    /**
-     * Wake the Huawei Research datacenter service without opening any UI. The service
-     * initialises the HealthKit subscription and its timer-driven sync when the panel
-     * pulls health data, so research databases are kept fresh in the background.
-     */
-    private fun wakeResearchDataService(context: Context) {
-        val packageName = "com.huawei.study.hiresearch"
-        try {
-            context.packageManager.getApplicationInfo(packageName, 0)
-        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
-            return
-        }
-        val component = "$packageName/com.huawei.study.datacenter.HUAWEIResearchDataManagerService"
-        val command = "/system/bin/am start-foreground-service -n $component >/dev/null 2>&1"
-        val process = try {
-            ProcessBuilder("su", "-M", "-c", command)
-                .redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
-                .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
-                .start()
-        } catch (_: IOException) {
-            return
-        }
-        try {
-            process.outputStream.close()
-            process.waitFor(15, TimeUnit.SECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        } finally {
-            if (process.isAlive) process.destroyForcibly()
-        }
-    }
-
     private fun runSyncWorker(context: Context, forceRecoverKey: Boolean, trigger: SyncTrigger) {
-        wakeResearchDataService(context)
         val database = File(context.noBackupFilesDir, "panel.sqlite")
         val snapshotFile = File(context.noBackupFilesDir, "huawei-snapshot.db")
         val keyCache = KeyCache(context)

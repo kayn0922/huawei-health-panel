@@ -461,6 +461,7 @@ class PanelActivity : ComponentActivity() {
                 }
                 PanelSyncManager.startSync(applicationContext, forceRecoverKey = forceKey, trigger = trigger)
             }
+            "/api/v1/local/research-sync" -> PanelSyncManager.syncResearchData(applicationContext)
             "/api/v1/local/appearance" -> {
                 // WebView's prefers-color-scheme can be stale after a system theme
                 // switch; native reports the real system appearance to the page.

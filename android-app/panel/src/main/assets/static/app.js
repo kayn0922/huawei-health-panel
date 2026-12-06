@@ -1004,6 +1004,9 @@
     can_launch_huawei_health: false,
     has_cached_key: false,
     auto_sync_on_open: true,
+    research_sync_busy: false,
+    research_last_sync_at: 0,
+    research_message: null,
     revision: 0,
     sync_result: null,
     event_seq: 0,
@@ -1251,6 +1254,48 @@
     }
   }
 
+  function researchSyncTimeLabel(ms) {
+    const date = new Date(Number(ms) || 0);
+    if (Number.isNaN(date.getTime())) return "";
+    const today = new Date();
+    const clock = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    if (date.toDateString() === today.toDateString()) return `今天 ${clock}`;
+    return `${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
+  }
+
+  function renderResearchSyncState() {
+    const toggle = $("research-sync-toggle");
+    const status = $("research-sync-status");
+    if (!toggle) return;
+    const busy = Boolean(localSyncState.research_sync_busy);
+    toggle.setAttribute("aria-pressed", busy ? "true" : "false");
+    toggle.classList.toggle("is-busy", busy);
+    if (!status) return;
+    if (busy) {
+      status.textContent = localSyncState.research_message || "正在同步研究数据…";
+      return;
+    }
+    const when = researchSyncTimeLabel(localSyncState.research_last_sync_at);
+    const message = localSyncState.research_message;
+    if (message && when) status.textContent = `${message} · ${when}`;
+    else if (message) status.textContent = message;
+    else if (when) status.textContent = `上次同步 ${when}`;
+    else status.textContent = "从华为运动健康同步最新研究数据";
+  }
+
+  async function triggerResearchSync() {
+    if (localSyncState.research_sync_busy) {
+      showToast("研究数据正在同步");
+      return;
+    }
+    try {
+      const data = await apiJson("/api/v1/local/research-sync", { method: "POST" });
+      window.__onLocalSyncStatus(data);
+    } catch (err) {
+      showToast(err?.message || "无法开始同步研究数据");
+    }
+  }
+
   async function setAutoSyncOnOpen(enabled) {
     try {
       const data = await apiJson(`/api/v1/local/auto-sync?enabled=${enabled ? "1" : "0"}`, { method: "POST" });
@@ -1419,6 +1464,7 @@
       }
     }
     renderLocalSyncUI();
+    renderResearchSyncState();
     if (!localSyncState.busy) resumeSecondaryPreload();
   };
 
@@ -1467,6 +1513,16 @@
   });
   $("onboarding-dialog")?.addEventListener("click", (e) => {
     if (e.target === $("onboarding-dialog")) closeOnboardingGuide(true);
+  });
+  $("research-sync-toggle")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    triggerResearchSync();
+  });
+  $("research-sync-toggle")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      triggerResearchSync();
+    }
   });
   $("local-sync-now-btn")?.addEventListener("click", () => triggerLocalSync(false, "manual"));
   $("local-rekey-btn")?.addEventListener("click", () => triggerLocalSync(true, "manual"));
