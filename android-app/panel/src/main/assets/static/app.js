@@ -3819,11 +3819,11 @@
     const chartMin = 0;
     const chartMax = 10;
     const chartTop = 18;
-    const chartBottom = 174;
+    const chartBottom = 216;
     const y = value => chartBottom - (Math.max(chartMin, Math.min(chartMax, Number(value))) - chartMin)
       * (chartBottom - chartTop) / (chartMax - chartMin);
-    const chartX0 = 38;
-    const chartX1 = 314;
+    const chartX0 = 42;
+    const chartX1 = 320;
     const plot = points.map(row => [
       chartX0 + (chartX1 - chartX0) * Math.max(0, Math.min(1, (Number(row.time) - chartStart) / (30 * 86400000))), y(row.value),
     ]);
@@ -3871,16 +3871,16 @@
       <div class="section-head"><h2>肝脏脂肪等级趋势</h2></div>
       ${latest ? `<div class="card apple-chart-card" data-chart-id="${liverChartId}" style="position:relative">
         <div class="chart-scrub-wrap">
-        <svg class="apple-svg-chart liver-trend-chart" viewBox="0 0 360 220" role="img" aria-label="最近一个月肝脏脂肪等级趋势，可滑动查看单次记录">
-          <rect x="38" y="${y(4)}" width="276" height="${chartBottom-y(4)}" fill="var(--apple-green)" opacity=".10"/>
-          <rect x="38" y="${y(7)}" width="276" height="${y(4)-y(7)}" fill="var(--apple-orange)" opacity=".13"/>
-          <rect x="38" y="${chartTop}" width="276" height="${y(7)-chartTop}" fill="var(--apple-red)" opacity=".10"/>
-          ${[0, 4, 7, 10].map(level => `<path d="M38 ${y(level)}H314" fill="none" stroke="var(--border)" stroke-dasharray="${level === 0 || level === 10 ? "0" : "3 3"}"/><text x="30" y="${y(level)+4}" text-anchor="end" fill="var(--text-2)" font-size="10">${level}</text>`).join("")}
-          <polyline points="${paths}" fill="none" stroke="${latestRisk.color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-          ${plot.map(([px, py], index) => `<circle cx="${px}" cy="${py}" r="2.8" fill="${liverRisk(points[index].value).color}"/>`).join("")}
+        <svg class="apple-svg-chart liver-trend-chart" viewBox="0 0 360 260" role="img" aria-label="最近一个月肝脏脂肪等级趋势，可滑动查看单次记录">
+          <rect x="${chartX0}" y="${y(4)}" width="${chartX1-chartX0}" height="${chartBottom-y(4)}" fill="var(--apple-green)" opacity=".10"/>
+          <rect x="${chartX0}" y="${y(7)}" width="${chartX1-chartX0}" height="${y(4)-y(7)}" fill="var(--apple-orange)" opacity=".13"/>
+          <rect x="${chartX0}" y="${chartTop}" width="${chartX1-chartX0}" height="${y(7)-chartTop}" fill="var(--apple-red)" opacity=".10"/>
+          ${[0, 4, 7, 10].map(level => `<path d="M${chartX0} ${y(level)}H${chartX1}" fill="none" stroke="var(--border)" stroke-dasharray="${level === 0 || level === 10 ? "0" : "3 3"}"/><text x="${chartX0 - 9}" y="${y(level)+4}" text-anchor="end" fill="var(--text-2)" font-size="12">${level}</text>`).join("")}
+          <polyline points="${paths}" fill="none" stroke="${latestRisk.color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+          ${plot.map(([px, py], index) => `<circle cx="${px}" cy="${py}" r="3" fill="${liverRisk(points[index].value).color}"/>`).join("")}
           ${chartScrubOverlay(chartX0, chartX1, chartTop, chartBottom, "var(--apple-orange)")}
-          <text x="38" y="196" text-anchor="start" fill="var(--text-3)" font-size="10">近一个月</text>
-          <text x="314" y="196" text-anchor="end" fill="var(--text-3)" font-size="10">${escapeHtml(shortDate(Date.now()))}</text>
+          <text x="${chartX0}" y="240" text-anchor="start" fill="var(--text-3)" font-size="11">近一个月</text>
+          <text x="${chartX1}" y="240" text-anchor="end" fill="var(--text-3)" font-size="11">${escapeHtml(shortDate(Date.now()))}</text>
         </svg>
         <div class="chart-scrub-tip" style="display:none"></div>
         </div>

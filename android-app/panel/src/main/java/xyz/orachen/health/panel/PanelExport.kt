@@ -199,6 +199,7 @@ internal enum class PanelExport(val label: String, val prefix: String, val exten
                 "Plugin_apneastudy_apneastudy.db",
                 "Plugin_vascularhealth_vascular_study.db",
                 "Plugin_plateau_plateauspo2_health_study.db",
+                "Plugin_liverfat_liver_fat_risk_study.db",
                 "blood_pressure.db",
             )
             val available = try {
