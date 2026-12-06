@@ -39,8 +39,8 @@ internal object PanelSyncManager {
     private const val KEY_RESEARCH_ATTEMPT_AT = "research_attempt_at"
     /** The research app only resumes long enough to start its sync; 0.3s is enough. */
     private const val QUICK_RETURN_MS = 300L
-    /** Refresh research data in the background at most every six hours. */
-    private const val RESEARCH_STALE_MS = 6 * 60 * 60 * 1000L
+    /** Research data is refreshed two or three times a day at most. */
+    private const val RESEARCH_STALE_MS = 8 * 60 * 60 * 1000L
     private const val RESEARCH_RETRY_GAP_MS = 15 * 60 * 1000L
 
     enum class SyncTrigger { AUTO, PULL, MANUAL }
