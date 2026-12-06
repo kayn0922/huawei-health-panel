@@ -85,6 +85,28 @@ internal enum class PanelExport(val label: String, val prefix: String, val exten
         private const val RESEARCH_PACKAGE = "com.huawei.study.hiresearch"
         private const val RESEARCH_DIRECTORY = "/data/data/$RESEARCH_PACKAGE/databases"
 
+        /** Newest modification time of the research databases in millis, 0 when unavailable. */
+        internal fun researchDatabaseModifiedAt(): Long {
+            val command = "for f in $RESEARCH_DIRECTORY/*.db; do [ -f \"\$f\" ] && stat -c '%Y' \"\$f\"; done"
+            val process = try {
+                ProcessBuilder("su", "-M", "-c", command)
+                    .redirectError(ProcessBuilder.Redirect.to(File("/dev/null"))).start()
+            } catch (_: IOException) {
+                return 0L
+            }
+            return try {
+                process.outputStream.close()
+                if (!process.waitFor(10, TimeUnit.SECONDS)) return 0L
+                process.inputStream.bufferedReader().use { reader ->
+                    reader.readLines().mapNotNull { it.trim().toLongOrNull() }.maxOrNull()?.times(1000L) ?: 0L
+                }
+            } catch (_: IOException) {
+                0L
+            } finally {
+                if (process.isAlive) process.destroyForcibly()
+            }
+        }
+
         private fun researchDatabaseNames(): List<String> {
             val command = "test -d $RESEARCH_DIRECTORY && ls -1 $RESEARCH_DIRECTORY"
             val process = ProcessBuilder("su", "-M", "-c", command)

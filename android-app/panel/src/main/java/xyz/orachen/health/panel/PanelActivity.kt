@@ -188,6 +188,7 @@ class PanelActivity : ComponentActivity() {
     override fun onStop() {
         PanelSyncManager.setListener(applicationContext, null)
         super.onStop()
+        if (!isFinishing) PanelSyncManager.onPanelHidden(this)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

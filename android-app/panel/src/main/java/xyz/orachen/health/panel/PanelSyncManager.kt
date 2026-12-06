@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import com.chaquo.python.PyException
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
@@ -31,6 +32,20 @@ internal object PanelSyncManager {
     private const val KEY_IMPORT_SCHEMA = "source_import_schema"
     private const val IMPORT_SCHEMA = 3
     private const val INCREMENTAL_BASE_SCHEMA = 2
+
+    private const val RESEARCH_PACKAGE = "com.huawei.study.hiresearch"
+    private const val RESEARCH_COMPONENT =
+        "$RESEARCH_PACKAGE/com.huawei.hiresearch.ui.view.activity.SplashActivity"
+    private const val PANEL_COMPONENT = "xyz.orachen.health.panel/xyz.orachen.health.panel.PanelActivity"
+    private const val KEY_RESEARCH_ATTEMPT_AT = "research_attempt_at"
+    /** Time the research app needs on screen before it has started its HealthKit refresh. */
+    private const val QUICK_RETURN_MS = 400L
+    /** A visible visit is only worth it when the research data is a day old. */
+    private const val RESEARCH_QUICK_STALE_MS = 24 * 60 * 60 * 1000L
+    /** Background sync refreshes research data at most every six hours. */
+    private const val RESEARCH_SILENT_STALE_MS = 6 * 60 * 60 * 1000L
+    private const val RESEARCH_RETRY_GAP_MS = 15 * 60 * 1000L
+    private const val SILENT_SYNC_DELAY_MS = 5000L
 
     enum class SyncTrigger { AUTO, PULL, MANUAL }
 
@@ -65,9 +80,12 @@ internal object PanelSyncManager {
     }
 
     private val syncExecutor = Executors.newSingleThreadExecutor()
+    private val silentExecutor = Executors.newSingleThreadExecutor()
     fun queueFileOperation(operation: () -> Unit) = syncExecutor.execute(operation)
 
     private var initialized = false
+    @Volatile
+    private var panelVisible = false
     private var suppressNextAutoSync = false
     private var listener: ((SyncState) -> Unit)? = null
     @Volatile
@@ -140,37 +158,109 @@ internal object PanelSyncManager {
         return updated
     }
 
-    @Synchronized
-    /**
-     * Huawei Research refreshes its HealthKit subscription when its UI opens.
-     * Launch it briefly, then restore the panel to the foreground.
-     */
-    private fun primeResearchApp(context: Context) {
-        val research = "com.huawei.study.hiresearch/com.huawei.hiresearch.ui.view.activity.SplashActivity"
-        val panel = "xyz.orachen.health.panel/xyz.orachen.health.panel.PanelActivity"
-        fun amStart(component: String): Boolean = runCatching {
-            val process = ProcessBuilder(
-                "su", "-M", "-c",
-                "/system/bin/am start -n $component >/dev/null 2>&1"
-            ).redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
-                .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
-                .start()
-            val ok = process.waitFor(10, TimeUnit.SECONDS)
-            if (process.isAlive) process.destroyForcibly()
-            ok
-        }.getOrDefault(false)
+    /** Start another component through root, without blocking the caller on failures. */
+    private fun amStart(component: String, extra: String = ""): Boolean = runCatching {
+        val process = ProcessBuilder(
+            "su", "-M", "-c",
+            "/system/bin/am start -n $component $extra >/dev/null 2>&1"
+        ).redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
+            .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
+            .start()
+        val finished = process.waitFor(10, TimeUnit.SECONDS)
+        if (process.isAlive) process.destroyForcibly()
+        finished && runCatching { process.exitValue() == 0 }.getOrDefault(false)
+    }.getOrDefault(false)
 
-        if (!amStart(research)) {
-            val launchIntent = context.packageManager
-                .getLaunchIntentForPackage("com.huawei.study.hiresearch") ?: return
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (runCatching { context.startActivity(launchIntent) }.isFailure) return
+    private fun researchInstalled(context: Context): Boolean = runCatching {
+        context.packageManager.getApplicationInfo(RESEARCH_PACKAGE, 0)
+    }.isSuccess
+
+    /** Launch the research app so it pulls fresh HealthKit data. False when unavailable. */
+    private fun launchResearch(context: Context): Boolean {
+        if (!researchInstalled(context)) return false
+        if (amStart(RESEARCH_COMPONENT)) return true
+        val intent = context.packageManager.getLaunchIntentForPackage(RESEARCH_PACKAGE) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(intent) }.isSuccess
+    }
+
+    private fun restorePanel(context: Context) {
+        // Reorder instead of relaunching so the WebView keeps its scroll position.
+        if (amStart(PANEL_COMPONENT, "--activity-reorder-to-front")) return
+        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    /** Age of the newest research database write, or Long.MAX_VALUE when unknown. */
+    private fun researchAgeMs(): Long {
+        val modified = runCatching { PanelExport.researchDatabaseModifiedAt() }.getOrDefault(0L)
+        return if (modified <= 0L) Long.MAX_VALUE else System.currentTimeMillis() - modified
+    }
+
+    /**
+     * Only a genuinely stale research database justifies a visible visit; a normal
+     * launch after a silent sync skips the research app entirely. A user-initiated
+     * refresh always asks for the latest research data, so it skips the staleness check.
+     */
+    private fun maybeQuickPrimeResearch(context: Context, userInitiated: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val last = prefs.getLong(KEY_RESEARCH_ATTEMPT_AT, 0L)
+        if (System.currentTimeMillis() - last < RESEARCH_RETRY_GAP_MS) return
+        if (!userInitiated && researchAgeMs() < RESEARCH_QUICK_STALE_MS) return
+        prefs.edit().putLong(KEY_RESEARCH_ATTEMPT_AT, System.currentTimeMillis()).apply()
+        if (!launchResearch(context)) return
+        Handler(Looper.getMainLooper()).postDelayed({ restorePanel(context) }, QUICK_RETURN_MS)
+    }
+
+    /**
+     * When the panel is left while the screen is off (the user locked the phone), the
+     * research sync runs silently: an activity launched on a dozing screen never lights
+     * the display, so no UI is seen and the next launch already has fresh data.
+     */
+    fun onPanelHidden(context: Context) {
+        val appContext = context.applicationContext
+        panelVisible = false
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_AUTO_SYNC, true)) return
+        val power = appContext.getSystemService(PowerManager::class.java) ?: return
+        if (power.isInteractive) return
+        val last = prefs.getLong(KEY_RESEARCH_ATTEMPT_AT, 0L)
+        if (System.currentTimeMillis() - last < RESEARCH_RETRY_GAP_MS) return
+        val before = runCatching { PanelExport.researchDatabaseModifiedAt() }.getOrDefault(0L)
+        if (before > 0L && System.currentTimeMillis() - before < RESEARCH_SILENT_STALE_MS) return
+        prefs.edit().putLong(KEY_RESEARCH_ATTEMPT_AT, System.currentTimeMillis()).apply()
+
+        silentExecutor.execute {
+            Thread.sleep(SILENT_SYNC_DELAY_MS)
+            if (panelVisible || power.isInteractive) return@execute
+            // An auto sync started while the panel was open may still be running.
+            var waited = 0
+            while (state.busy && waited < 30) {
+                Thread.sleep(1000)
+                waited++
+                if (panelVisible) return@execute
+            }
+            if (panelVisible || power.isInteractive || state.busy || state.needsHuaweiHealth) return@execute
+            if (!launchResearch(appContext)) return@execute
+            for (round in 1..20) {
+                Thread.sleep(1000)
+                if (panelVisible) return@execute
+                if (before <= 0L) {
+                    if (round >= 15) break
+                } else {
+                    val now = runCatching { PanelExport.researchDatabaseModifiedAt() }.getOrDefault(0L)
+                    if (now > before) break
+                }
+            }
+            if (panelVisible || power.isInteractive) return@execute
+            restorePanel(appContext)
         }
-        Handler(Looper.getMainLooper()).postDelayed({ amStart(panel) }, 2000L)
     }
 
     fun onAppStart(context: Context) {
         val appContext = context.applicationContext
+        panelVisible = true
         if (!initialized) {
             initialized = true
             cleanupTempFiles(appContext)
@@ -184,7 +274,7 @@ internal object PanelSyncManager {
         val cur = currentState(appContext)
         if (!cur.autoSyncOnOpen || cur.busy) return
 
-        primeResearchApp(context)
+        silentExecutor.execute { maybeQuickPrimeResearch(appContext, userInitiated = false) }
         startSync(appContext, forceRecoverKey = false, trigger = SyncTrigger.AUTO)
     }
 
@@ -218,6 +308,7 @@ internal object PanelSyncManager {
         )
         updateState(pending)
 
+        if (trigger != SyncTrigger.AUTO) maybeQuickPrimeResearch(appContext, userInitiated = true)
         syncExecutor.execute {
             runSyncWorker(appContext, forceRecoverKey = forceRecoverKey, trigger = trigger)
         }
