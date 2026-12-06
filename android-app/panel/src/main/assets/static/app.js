@@ -1265,12 +1265,13 @@
   }
 
   function renderResearchSyncState() {
-    const toggle = $("research-sync-toggle");
+    const button = $("research-sync-button");
     const status = $("research-sync-status");
-    if (!toggle) return;
+    if (!button) return;
     const busy = Boolean(localSyncState.research_sync_busy);
-    toggle.setAttribute("aria-pressed", busy ? "true" : "false");
-    toggle.classList.toggle("is-busy", busy);
+    button.disabled = busy;
+    button.setAttribute("aria-busy", busy ? "true" : "false");
+    button.classList.toggle("is-busy", busy);
     if (!status) return;
     if (busy) {
       status.textContent = localSyncState.research_message || "正在同步研究数据…";
@@ -1515,15 +1516,9 @@
   $("onboarding-dialog")?.addEventListener("click", (e) => {
     if (e.target === $("onboarding-dialog")) closeOnboardingGuide(true);
   });
-  $("research-sync-toggle")?.addEventListener("click", (event) => {
+  $("research-sync-button")?.addEventListener("click", (event) => {
     event.stopPropagation();
     triggerResearchSync();
-  });
-  $("research-sync-toggle")?.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      triggerResearchSync();
-    }
   });
   $("local-sync-now-btn")?.addEventListener("click", () => triggerLocalSync(false, "manual"));
   $("local-rekey-btn")?.addEventListener("click", () => triggerLocalSync(true, "manual"));
@@ -3816,8 +3811,19 @@
         ? "存在一定肝脏脂肪风险，近期变化可持续观察。"
         : "当前肝脏脂肪风险较低，建议保持健康生活方式。") : "暂无可解读的筛查结果。";
     const shortDate = time => new Date(time).toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
-    const chartMin = 0;
-    const chartMax = 10;
+    // "最近 3 个月" in the official app is a calendar-style window; 92 days
+    // keeps the measurement count aligned with its displayed 3-month total.
+    const statsStart = Date.now() - 92 * 86400000;
+    const recent = samples.filter(row => row.time > statsStart);
+    const levels = recent.map(row => Number(row.value));
+    const low = levels.length ? Math.min(...levels) : null;
+    const high = levels.length ? Math.max(...levels) : null;
+    // Scale to the three-month observations with a small margin instead of
+    // always reserving the full 0-10 research range.
+    const dataSpan = levels.length ? Math.max(high - low, 0.6) : 6;
+    const padding = Math.max(0.4, dataSpan * 0.18);
+    const chartMin = Math.max(0, Number(((low ?? 3) - padding).toFixed(1)));
+    const chartMax = Math.min(10, Number(((high ?? 7) + padding).toFixed(1)));
     const chartTop = 18;
     const chartBottom = 216;
     const y = value => chartBottom - (Math.max(chartMin, Math.min(chartMax, Number(value))) - chartMin)
@@ -3828,13 +3834,8 @@
       chartX0 + (chartX1 - chartX0) * Math.max(0, Math.min(1, (Number(row.time) - chartStart) / (30 * 86400000))), y(row.value),
     ]);
     const paths = plot.map(([x, py]) => x.toFixed(1) + "," + py.toFixed(1)).join(" ");
-    // "最近 3 个月" in the official app is a calendar-style window; 92 days
-    // keeps the measurement count aligned with its displayed 3-month total.
-    const statsStart = Date.now() - 92 * 86400000;
-    const recent = samples.filter(row => row.time > statsStart);
-    const levels = recent.map(row => Number(row.value));
-    const low = levels.length ? Math.min(...levels) : null;
-    const high = levels.length ? Math.max(...levels) : null;
+    const tickLevels = [...new Set([chartMin, chartMax, 4, 7]
+      .filter(level => level >= chartMin && level <= chartMax))].sort((a, b) => a - b);
     const trendDelta = levels.length > 1 ? levels.at(-1) - levels[0] : null;
     const trendLabel = trendDelta == null ? "样本积累中" : trendDelta > 0.2 ? "上升" : trendDelta < -0.2 ? "下降" : "平稳";
     const recentDetails = details.filter(row => row.time > statsStart);
@@ -3875,7 +3876,7 @@
           <rect x="${chartX0}" y="${y(4)}" width="${chartX1-chartX0}" height="${chartBottom-y(4)}" fill="var(--apple-green)" opacity=".10"/>
           <rect x="${chartX0}" y="${y(7)}" width="${chartX1-chartX0}" height="${y(4)-y(7)}" fill="var(--apple-orange)" opacity=".13"/>
           <rect x="${chartX0}" y="${chartTop}" width="${chartX1-chartX0}" height="${y(7)-chartTop}" fill="var(--apple-red)" opacity=".10"/>
-          ${[0, 4, 7, 10].map(level => `<path d="M${chartX0} ${y(level)}H${chartX1}" fill="none" stroke="var(--border)" stroke-dasharray="${level === 0 || level === 10 ? "0" : "3 3"}"/><text x="${chartX0 - 9}" y="${y(level)+4}" text-anchor="end" fill="var(--text-2)" font-size="12">${level}</text>`).join("")}
+          ${tickLevels.map((level, index) => `<path d="M${chartX0} ${y(level)}H${chartX1}" fill="none" stroke="var(--border)" stroke-dasharray="${index === 0 || index === tickLevels.length - 1 ? "0" : "3 3"}"/><text x="${chartX0 - 9}" y="${y(level)+4}" text-anchor="end" fill="var(--text-2)" font-size="12">${fmtNum(level, Number.isInteger(level) ? 0 : 1)}</text>`).join("")}
           <polyline points="${paths}" fill="none" stroke="${latestRisk.color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
           ${plot.map(([px, py], index) => `<circle cx="${px}" cy="${py}" r="3" fill="${liverRisk(points[index].value).color}"/>`).join("")}
           ${chartScrubOverlay(chartX0, chartX1, chartTop, chartBottom, "var(--apple-orange)")}
