@@ -1255,7 +1255,8 @@
   }
 
   function researchSyncTimeLabel(ms) {
-    const date = new Date(Number(ms) || 0);
+    if (!Number(ms) || Number(ms) <= 0) return "";
+    const date = new Date(Number(ms));
     if (Number.isNaN(date.getTime())) return "";
     const today = new Date();
     const clock = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
