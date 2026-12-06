@@ -3816,11 +3816,7 @@
     const levels = recent.map(row => Number(row.value));
     const low = levels.length ? Math.min(...levels) : null;
     const high = levels.length ? Math.max(...levels) : null;
-    // Scale to the three-month observations with a small margin instead of
-    // always reserving the full 0-10 research range.
-    const dataSpan = levels.length ? Math.max(high - low, 0.6) : 6;
-    const padding = Math.max(0.4, dataSpan * 0.18);
-    // Match Huawei's 3-month chart: fixed 0–10 scale and individual open-circle samples.
+    // Match Huawei's 3-month chart: fixed 0-10 scale, one open circle per measurement.
     const chartStart = statsStart;
     const chartEnd = Date.now();
     const points = recent;
@@ -3830,8 +3826,8 @@
     const chartBottom = 212;
     const y = value => chartBottom - Math.max(chartMin, Math.min(chartMax, Number(value)))
       * (chartBottom - chartTop) / (chartMax - chartMin);
-    const chartX0 = 72;
-    const chartX1 = 426;
+    const chartX0 = 58;
+    const chartX1 = 436;
     const plot = points.map(row => [
       chartX0 + (chartX1 - chartX0) * Math.max(0, Math.min(1, (Number(row.time) - chartStart) / (chartEnd - chartStart))), y(row.value),
     ]);
@@ -3875,8 +3871,8 @@
           <rect x="${chartX0}" y="${y(4)}" width="${chartX1-chartX0}" height="${chartBottom-y(4)}" fill="var(--apple-green)" opacity=".10"/>
           <rect x="${chartX0}" y="${y(7)}" width="${chartX1-chartX0}" height="${y(4)-y(7)}" fill="var(--apple-orange)" opacity=".13"/>
           <rect x="${chartX0}" y="${chartTop}" width="${chartX1-chartX0}" height="${y(7)-chartTop}" fill="var(--apple-red)" opacity=".10"/>
-          ${tickLevels.map(level => `<path d="M${chartX0} ${y(level)}H${chartX1}" fill="none" stroke="var(--border)" stroke-dasharray="${level === 0 || level === 10 ? "0" : "2 3"}"/><text x="${chartX1 + 8}" y="${y(level)+4}" text-anchor="start" fill="var(--text-2)" font-size="12">${level}</text>`).join("")}
-          ${plot.map(([px, py], index) => `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="2.3" fill="var(--surface-1)" stroke="${liverRisk(points[index].value).color}" stroke-width="1.2"/>`).join("")}
+          ${tickLevels.map(level => `<path d="M${chartX0} ${y(level)}H${chartX1}" fill="none" stroke="var(--border)" stroke-dasharray="${level === 0 || level === 10 ? "0" : "2 3"}"/><text x="${chartX0 - 10}" y="${y(level)+4}" text-anchor="end" fill="var(--text-2)" font-size="12">${level}</text>`).join("")}
+          ${plot.map(([px, py], index) => `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3" fill="none" stroke="${liverRisk(points[index].value).color}" stroke-width="1.4" stroke-opacity=".92"/>`).join("")}
           ${chartScrubOverlay(chartX0, chartX1, chartTop, chartBottom, "var(--apple-orange)")}
           <text x="${chartX0}" y="246" text-anchor="start" fill="var(--text-3)" font-size="11">${escapeHtml(shortDate(chartStart))}</text>
           <text x="${chartX1}" y="246" text-anchor="end" fill="var(--text-3)" font-size="11">${escapeHtml(shortDate(Date.now()))}</text>
