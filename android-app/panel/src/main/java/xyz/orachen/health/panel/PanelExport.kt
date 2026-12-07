@@ -184,7 +184,33 @@ internal enum class PanelExport(val label: String, val prefix: String, val exten
             }
         }
 
-        internal data class ResearchRefresh(val changed: Boolean, val missing: Int)
+        internal data class ResearchRefresh(
+            val changed: Boolean,
+            val missing: Int,
+            val failures: List<String> = emptyList(),
+        )
+
+        /** Keep UI diagnostics useful without exposing exception text, paths, keys or research data. */
+        private fun safeResearchFailure(name: String, error: Exception): String {
+            val message = error.message.orEmpty()
+            val category = when {
+                message.contains("WAL/Journal", ignoreCase = true) ||
+                    message.contains("正在写入", ignoreCase = true) ||
+                    message.contains("WAL") -> "数据库仍在写入"
+                message.contains("稳定数据库快照") -> "快照不稳定"
+                message.contains("Root", ignoreCase = true) ||
+                    message.contains("权限", ignoreCase = true) -> "Root 读取失败"
+                message.contains("未运行") || message.contains("尚未打开") ||
+                    message.contains("NO_DAEMON") || message.contains("NO_SALT") ||
+                    message.contains("NO_LIBSQLCIPHER") -> "研究应用尚未打开该库"
+                message.contains("未能从") || message.contains("密钥") ||
+                    message.contains("NO_CTX") || message.contains("UNMASK_FAILED") -> "密钥恢复失败"
+                message.contains("校验") || message.contains("SQLite") ||
+                    error is com.chaquo.python.PyException -> "数据库校验失败"
+                else -> "读取或解密失败"
+            }
+            return "$name（$category）"
+        }
 
         internal fun refreshResearchSummary(context: Context): ResearchRefresh {
             val apk = try {
@@ -209,7 +235,7 @@ internal enum class PanelExport(val label: String, val prefix: String, val exten
                 val changed = panelPython(context).callAttr(
                     "update_research_summary", "", summary.path, "failed", "failed",
                 ).toJava(Boolean::class.javaObjectType)
-                return ResearchRefresh(changed, 1)
+                return ResearchRefresh(changed, 1, listOf("数据库目录（Root 读取失败）"))
             }
             val sources = supported.filter(available::contains)
             val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "research-import-").toFile()
@@ -218,13 +244,15 @@ internal enum class PanelExport(val label: String, val prefix: String, val exten
                 val apkRange = python.callAttr("research_cipher_apk_range", apk).toString()
                 val session = ResearchSession()
                 var missing = 0
+                val failures = mutableListOf<String>()
                 for (name in sources) {
                     val output = File(directory, name)
                     try {
                         writeResearchDatabase(context, name, apkRange, output, session) {}
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
                         output.delete()
                         missing++
+                        failures += safeResearchFailure(name, error)
                     }
                 }
                 fun state(name: String) = when {
@@ -237,7 +265,7 @@ internal enum class PanelExport(val label: String, val prefix: String, val exten
                     "update_research_summary", directory.path, summary.path,
                     state("Plugin_respHealth_resp_health_plugin.db"), state("db_huawei_research.db"),
                 ).toJava(Boolean::class.javaObjectType)
-                return ResearchRefresh(changed, missing)
+                return ResearchRefresh(changed, missing, failures)
             } finally {
                 directory.deleteRecursively()
             }

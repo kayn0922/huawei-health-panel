@@ -228,7 +228,7 @@ internal object PanelSyncManager {
                 }
             }
             val refresh = runCatching { PanelExport.refreshResearchSummary(context) }
-                .getOrDefault(PanelExport.Companion.ResearchRefresh(false, 3))
+                .getOrDefault(PanelExport.Companion.ResearchRefresh(false, 3, listOf("失败原因暂不可用")))
             val syncedAt = System.currentTimeMillis()
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putLong(KEY_RESEARCH_LAST_SYNC, syncedAt).apply()
@@ -237,8 +237,9 @@ internal object PanelSyncManager {
                     researchSyncBusy = false,
                     researchLastSyncAt = syncedAt,
                     researchMessage = when {
+                        refresh.missing > 0 -> "研究数据已检查，暂不可读：${refresh.failures.take(3).joinToString("、")}" +
+                            if (refresh.failures.size > 3) "等 ${refresh.missing} 个数据源" else ""
                         refresh.changed -> "研究数据已更新"
-                        refresh.missing > 0 -> "研究数据已检查，${refresh.missing} 个数据源暂不可读"
                         else -> "研究数据已是最新"
                     },
                     revision = state.revision + 1,
@@ -395,7 +396,7 @@ internal object PanelSyncManager {
         fun refreshResearch(): PanelExport.Companion.ResearchRefresh {
             publishProgress("正在检查华为创新研究…", "研究数据")
             return runCatching { PanelExport.refreshResearchSummary(context) }
-                .getOrDefault(PanelExport.Companion.ResearchRefresh(false, 3))
+                .getOrDefault(PanelExport.Companion.ResearchRefresh(false, 3, listOf("失败原因暂不可用")))
         }
 
         var finalState: SyncState? = null
@@ -416,7 +417,7 @@ internal object PanelSyncManager {
                     val research = refreshResearch()
                     val unchangedMsg = when {
                         research.changed -> "华为创新研究数据已更新"
-                        research.missing > 0 -> "运动健康数据已是最新，${research.missing} 个研究数据源暂不可读"
+                        research.missing > 0 -> "运动健康数据已是最新；研究库暂不可读：${research.failures.take(3).joinToString("、")}"
                         trigger == SyncTrigger.PULL -> "已是最新健康数据"
                         else -> null
                     }
@@ -504,7 +505,7 @@ internal object PanelSyncManager {
 
                 val research = refreshResearch()
                 val researchStatus = when {
-                    research.missing > 0 -> "；${research.missing} 个研究数据源暂不可读"
+                    research.missing > 0 -> "；研究库暂不可读：${research.failures.take(3).joinToString("、")}"
                     research.changed -> "；已更新华为创新研究"
                     else -> ""
                 }
