@@ -6328,6 +6328,12 @@ html.ct-animating .glass-touch-layer .glass-touch-glow::before {
   fill: color-mix(in srgb, var(--bc-color) 30%, transparent);
   stroke: color-mix(in srgb, var(--bc-color) 68%, transparent);
 }
+.bc-segment-rate-note {
+  margin: 8px 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.45;
+}
 .bc-callout-line {
   fill: none;
   stroke: var(--hairline);

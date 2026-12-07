@@ -119,6 +119,25 @@ class BodyCompositionTest(unittest.TestCase):
         self.assertEqual(overview["body_composition"]["series"], [77.6, 77.65])
         self.assertEqual(overview["body_composition"]["total_count"], 2)
 
+    def test_segmental_rates_use_anthropometric_mass_estimate_and_huawei_thresholds(self):
+        self.insert(self.start, {
+            2004: 77.65, 2001: 19.4, 2051: 69, 2054: 1, 2055: 44, 2056: 176, 2075: 2,
+            2060: 9.617339, 2061: 9.5319605, 2062: 3.6385443, 2063: 3.6193614, 2064: 7.059163,
+            2065: 2.2406738, 2066: 2.1751308, 2067: .72159064, 2068: .6393065, 2069: 9.209748,
+        })
+        import_snapshot(self.source, self.panel, 480)
+        segments = get_body_composition_detail(self.panel)["segments"]
+        fat = {part["key"]: part for part in segments["fat"]}
+        muscle = {part["key"]: part for part in segments["muscle"]}
+        self.assertAlmostEqual(fat["trunk"]["estimated_segment_mass_kg"], 77.65 * .497)
+        self.assertAlmostEqual(fat["trunk"]["segment_rate_pct"], 9.209748 / (77.65 * .497) * 100)
+        # Adult male trunk H5 boundary is 14–27%; the project's estimated rate is lower.
+        self.assertEqual((fat["trunk"]["reference_low_rate_pct"], fat["trunk"]["reference_high_rate_pct"]), (14.0, 27.0))
+        self.assertEqual(fat["trunk"]["status_tone"], "normal")
+        limits = muscle["right_arm"]
+        self.assertAlmostEqual(limits["reference_low_rate_pct"], limits["reference_low_kg"] * 100 / limits["estimated_segment_mass_kg"])
+        self.assertIn(limits["status_tone"], ("low", "normal", "high"))
+
     def test_legacy_panel_backfills_all_body_records_during_incremental_sync(self):
         self.insert(self.prior, {2004: 77.6, 2001: 19.4})
         self.insert(self.start, {2004: 77.65, 2001: 19.4})

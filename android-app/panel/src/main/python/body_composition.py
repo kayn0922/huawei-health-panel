@@ -17,8 +17,20 @@ SEGMENT_LABELS = {
     "right_arm": "右上肢", "left_arm": "左上肢", "trunk": "躯干",
     "right_leg": "右下肢", "left_leg": "左下肢",
 }
-SEGMENT_RANGES = {
-    "fat": {"arm": (3, 7), "trunk": (45, 68), "leg": (11, 22)},
+# Segment total-mass estimates use a classic Dempster-style anthropometric model.
+# These are not Huawei's proprietary segment masses: they are a transparent
+# project convention for converting segment fat/muscle kg into segment rates.
+# Head/neck mass is intentionally outside the five regions shown by the scale.
+_SEGMENT_BODY_MASS_FRACTIONS = {
+    "right_arm": .05, "left_arm": .05, "trunk": .497,
+    "right_leg": .161, "left_leg": .161,
+}
+# Huawei H5 adult (18+) segment fat-rate thresholds, percent. H5 gender index:
+# female=0, male=1; panel gender: female=0, male=1.
+_HUAWEI_FAT_RATE_BANDS = {
+    "arm": ((21.6, 34.9), (11.7, 18.7)),
+    "leg": ((28.4, 37.3), (15.0, 22.6)),
+    "trunk": ((17.5, 30.0), (14.0, 27.0)),
 }
 # Huawei Health H5 segmental skeletal-muscle reference coefficients.
 # Gender index: male=0, female=1. Age indices follow Huawei's H5 tables.
@@ -272,23 +284,42 @@ def _segments(record):
     categories = {"fat": [], "muscle": []}
     if record["scale_electrode_type"] != 2:
         return {"has_segmental": False, **categories}
+    weight = record.get("weight_kg")
+    gender, age = record.get("gender"), record.get("age")
     for kind, total_field in (("fat", "fat_mass_kg"), ("muscle", "skeletal_muscle_kg")):
         parts = categories[kind]
         total = record[total_field]
         for area, label in SEGMENT_LABELS.items():
             kg = record[f"{kind}_{area}_kg"]
             share = kg * 100 / total if kg is not None and total else None
+            estimated_segment_mass = (weight * _SEGMENT_BODY_MASS_FRACTIONS[area]
+                                      if weight is not None and weight > 0 else None)
+            segment_rate = (kg * 100 / estimated_segment_mass
+                            if kg is not None and estimated_segment_mass else None)
+            low = high = None
             if kind == "muscle":
                 limits = _huawei_muscle_limits(record, area)
-                status = UNCLASSIFIED if kg is None or limits is None else _band(kg, *limits)
-                low, high = limits if limits is not None else (None, None)
+                if limits is not None and estimated_segment_mass:
+                    low, high = (bound * 100 / estimated_segment_mass for bound in limits)
+                    status = _band(segment_rate, low, high)
+                else:
+                    status = UNCLASSIFIED
             else:
-                low, high = SEGMENT_RANGES[kind][area.rsplit("_", 1)[-1]]
-                status = _band(share, low, high)
+                band = _HUAWEI_FAT_RATE_BANDS[area.rsplit("_", 1)[-1]]
+                if gender in (0, 1) and age is not None and age >= 18 and estimated_segment_mass:
+                    low, high = band[0 if gender == 0 else 1]
+                    status = _band(segment_rate, low, high)
+                else:
+                    status = UNCLASSIFIED
             parts.append({
                 "key": area, "label": label, "mass_kg": kg, "percent": share,
-                "reference_low_kg": low if kind == "muscle" else None,
-                "reference_high_kg": high if kind == "muscle" else None,
+                "segment_rate_pct": segment_rate,
+                "estimated_segment_mass_kg": estimated_segment_mass,
+                "reference_low_kg": (low * estimated_segment_mass / 100
+                                     if kind == "muscle" and low is not None else None),
+                "reference_high_kg": (high * estimated_segment_mass / 100
+                                      if kind == "muscle" and high is not None else None),
+                "reference_low_rate_pct": low, "reference_high_rate_pct": high,
                 "status_label": status[0], "status_tone": status[1],
                 "display_jin": float(_decimal(kg * 2, ".1")) if kg is not None else None,
             })

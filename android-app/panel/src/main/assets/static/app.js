@@ -7590,10 +7590,10 @@
     // Huawei legend is discrete: low=blue, normal=green, high=orange.
     // Keep anatomy geometry and labels unchanged; only map the existing grade tone to color.
     const segmentColor = (part) => ({
-      low: "#bbdcff",
-      normal: "#d0eacd",
-      high: "#ffd5b2",
-    }[part.status_tone] || "#d0eacd");
+      low: "#5EA1FF",
+      normal: "#64BB5C",
+      high: "#FF7500",
+    }[part.status_tone] || "#64BB5C");
     const segmentGroups = parts.map((part) =>
       pathGroup(anatomy[part.key], "bc-anat-seg", `--bc-color:${segmentColor(part)}`)
     ).join("");
@@ -7603,13 +7603,13 @@
       return `<g text-anchor="${mirror ? "end" : "start"}">
         <path class="bc-callout-line" d="${line}"/>
         <text class="bc-callout-label" x="${x}" y="${y}">${escapeHtml(part.label)}</text>
-        <text class="bc-callout-value" x="${x}" y="${y + 21}">${value == null ? "—" : fmtNum(value, 1)}</text>
+        <text class="bc-callout-value" x="${x}" y="${y + 21}">${value == null ? "—" : fmtNum(value, 1)}${part.segment_rate_pct == null ? "" : ` · ${fmtNum(part.segment_rate_pct, 1)}%`}</text>
       </g>`;
     }).join("");
     const description = parts.map((part) => {
       const value = valueOf(part);
       return value == null ? `${part.label}无记录` :
-        `${part.label} ${fmtNum(value, 1)} ${unit} ${part.status_label || ""}`;
+        `${part.label} ${fmtNum(value, 1)} ${unit}${part.segment_rate_pct == null ? "" : `，估算分段率 ${fmtNum(part.segment_rate_pct, 1)}%`} ${part.status_label || ""}`;
     }).join("，");
     return `
       <section class="card bc-segment-card">
@@ -7627,6 +7627,7 @@
           <span><i class="bc-dot bc-normal"></i>标准</span>
           <span><i class="bc-dot bc-high"></i>偏高</span>
         </div>
+        <p class="bc-segment-rate-note">${isFat ? "脂肪等级按估算分段率及华为 H5 成人参考界限判定" : "骨骼肌等级按估算分段率及华为 H5 质量界限换算判定"}；分段总质量为人体测量学模型估值，并非秤端实测。</p>
       </section>`;
   }
 
