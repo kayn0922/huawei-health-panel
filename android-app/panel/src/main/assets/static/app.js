@@ -443,10 +443,24 @@
   // 用户选择的偏好（light / dark / auto），与解析后的实际主题分开保存：
   // 自动模式下 dataset.theme 仍只有 light|dark，所有既有样式无需改动。
   function getThemeMode() {
+    const valid = (mode) => mode === "auto" || mode === "light" || mode === "dark";
+    if (valid(window.__panelThemeMode)) return window.__panelThemeMode;
     try {
       const mode = localStorage.getItem("hwh_theme_mode");
-      if (mode === "auto" || mode === "light" || mode === "dark") return mode;
+      if (valid(mode)) {
+        window.__panelThemeMode = mode;
+        return mode;
+      }
+      // Older builds stored only the resolved theme. Preserve that explicit
+      // choice instead of reinterpreting it as auto; default to auto only when
+      // the installation has no saved theme preference at all.
+      const legacy = localStorage.getItem("hwh_theme");
+      if (legacy === "light" || legacy === "dark") {
+        window.__panelThemeMode = legacy;
+        return legacy;
+      }
     } catch (_) {}
+    window.__panelThemeMode = "auto";
     return "auto"; // 未选择时默认跟随系统外观
   }
 
@@ -553,6 +567,7 @@
     const pref = mode === "auto" ? "auto" : mode === "dark" ? "dark" : "light";
     const theme = resolveTheme(pref);
     document.documentElement.dataset.theme = theme;
+    window.__panelThemeMode = pref;
     try {
       localStorage.setItem("hwh_theme", theme);
       localStorage.setItem("hwh_theme_mode", pref);
@@ -1471,7 +1486,10 @@
   };
 
   async function startOfflinePanel() {
-    syncNativeTheme(getTheme());
+    // Persist the user's preference (auto/light/dark), not the currently resolved
+    // appearance. In auto mode getTheme() is only a transient system result; saving
+    // it here would silently turn auto into a fixed light/dark preference on launch.
+    syncNativeTheme(getThemeMode());
     showAppShell();
     try {
       const [statusRes, overviewRes] = await Promise.allSettled([

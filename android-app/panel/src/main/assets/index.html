@@ -42,6 +42,9 @@
         }
         if (t !== "light" && t !== "dark") t = "light";
         docEl.dataset.theme = t;
+        // Publish the validated preference early so app startup never confuses
+        // the resolved system theme with the user's persistent auto setting.
+        window.__panelThemeMode = mode;
         var m = document.getElementById("theme-color-meta");
         if (m) m.content = t === "dark" ? "#000000" : "#F2F2F7";
       } catch (e) {}
