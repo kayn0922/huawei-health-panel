@@ -1272,6 +1272,50 @@
     }
   }
 
+  function researchSyncTimeLabel(ms) {
+    if (!Number(ms) || Number(ms) <= 0) return "";
+    const date = new Date(Number(ms));
+    if (Number.isNaN(date.getTime())) return "";
+    const today = new Date();
+    const clock = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    if (date.toDateString() === today.toDateString()) return `今天 ${clock}`;
+    return `${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
+  }
+
+  function renderResearchSyncState() {
+    const button = $("research-sync-button");
+    const status = $("research-sync-status");
+    if (!button) return;
+    const busy = Boolean(localSyncState.research_sync_busy);
+    button.disabled = busy;
+    button.setAttribute("aria-busy", busy ? "true" : "false");
+    button.classList.toggle("is-busy", busy);
+    if (!status) return;
+    if (busy) {
+      status.textContent = localSyncState.research_message || "正在同步研究数据…（约 3 秒）";
+      return;
+    }
+    const when = researchSyncTimeLabel(localSyncState.research_last_sync_at);
+    const message = localSyncState.research_message;
+    if (message && when) status.textContent = `${message} · ${when}`;
+    else if (message) status.textContent = message;
+    else if (when) status.textContent = `上次同步 ${when}`;
+    else status.textContent = "从华为运动健康同步最新研究数据";
+  }
+
+  async function triggerResearchSync() {
+    if (localSyncState.research_sync_busy) {
+      showToast("研究数据正在同步");
+      return;
+    }
+    try {
+      const data = await apiJson("/api/v1/local/research-sync", { method: "POST" });
+      window.__onLocalSyncStatus(data);
+    } catch (err) {
+      showToast(err?.message || "无法开始同步研究数据");
+    }
+  }
+
   async function setAutoSyncOnOpen(enabled) {
     try {
       const data = await apiJson(`/api/v1/local/auto-sync?enabled=${enabled ? "1" : "0"}`, { method: "POST" });
@@ -1370,6 +1414,7 @@
     if (overviewCache?.empty) {
       renderEmptySyncCard();
     }
+    renderResearchSyncState();
     renderOnboardingLiveStatus();
   }
 
@@ -1491,6 +1536,10 @@
   });
   $("onboarding-dialog")?.addEventListener("click", (e) => {
     if (e.target === $("onboarding-dialog")) closeOnboardingGuide(true);
+  });
+  $("research-sync-button")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    triggerResearchSync();
   });
   $("local-sync-now-btn")?.addEventListener("click", () => triggerLocalSync(false, "manual"));
   $("local-rekey-btn")?.addEventListener("click", () => triggerLocalSync(true, "manual"));

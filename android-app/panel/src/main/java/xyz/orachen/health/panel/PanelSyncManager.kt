@@ -2,6 +2,8 @@ package xyz.orachen.health.panel
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import com.chaquo.python.PyException
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
@@ -13,6 +15,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.TimeZone
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 internal fun panelPython(context: Context): PyObject = synchronized(Python::class.java) {
     if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
@@ -27,6 +30,17 @@ internal object PanelSyncManager {
     private const val IMPORT_SCHEMA = 3
     private const val INCREMENTAL_BASE_SCHEMA = 2
 
+    private const val RESEARCH_PACKAGE = "com.huawei.study.hiresearch"
+    private const val RESEARCH_COMPONENT =
+        "$RESEARCH_PACKAGE/com.huawei.hiresearch.ui.view.activity.SplashActivity"
+    private const val PANEL_COMPONENT = "xyz.orachen.health.panel/xyz.orachen.health.panel.PanelActivity"
+    private const val KEY_RESEARCH_LAST_SYNC = "research_last_sync_at"
+    /**
+     * 方案一：研究 App 需要前台 resumed 约 3 秒完成 binder 连接 + H5 加载 + 触发同步。
+     * 之前的 300ms 太短，等于刚启动就被切走，同步来不及触发。实测 >=3 秒才可靠。
+     */
+    private const val RESEARCH_VISIBLE_MS = 3000L
+
     enum class SyncTrigger { AUTO, PULL, MANUAL }
 
     data class SyncState(
@@ -38,6 +52,9 @@ internal object PanelSyncManager {
         val canLaunchHuaweiHealth: Boolean = false,
         val hasCachedKey: Boolean = false,
         val autoSyncOnOpen: Boolean = true,
+        val researchSyncBusy: Boolean = false,
+        val researchLastSyncAt: Long = 0L,
+        val researchMessage: String? = null,
         val revision: Int = 0,
         val syncResult: String? = null,
         val syncTrigger: String? = null,
@@ -52,6 +69,9 @@ internal object PanelSyncManager {
             put("can_launch_huawei_health", canLaunchHuaweiHealth)
             put("has_cached_key", hasCachedKey)
             put("auto_sync_on_open", autoSyncOnOpen)
+            put("research_sync_busy", researchSyncBusy)
+            put("research_last_sync_at", researchLastSyncAt)
+            put("research_message", researchMessage ?: JSONObject.NULL)
             put("revision", revision)
             put("sync_result", syncResult ?: JSONObject.NULL)
             put("sync_trigger", syncTrigger ?: JSONObject.NULL)
@@ -60,6 +80,7 @@ internal object PanelSyncManager {
     }
 
     private val syncExecutor = Executors.newSingleThreadExecutor()
+    private val researchExecutor = Executors.newSingleThreadExecutor()
     fun queueFileOperation(operation: () -> Unit) = syncExecutor.execute(operation)
 
     private var initialized = false
@@ -83,10 +104,12 @@ internal object PanelSyncManager {
         val hasKey = KeyCache(appContext).hasKey()
         val autoSync = prefs.getBoolean(KEY_AUTO_SYNC, true)
         val canLaunch = canLaunchHuaweiHealth(appContext)
+        val researchLast = prefs.getLong(KEY_RESEARCH_LAST_SYNC, 0L)
         state = state.copy(
             hasCachedKey = hasKey,
             autoSyncOnOpen = autoSync,
             canLaunchHuaweiHealth = canLaunch,
+            researchLastSyncAt = researchLast,
         )
         return state
     }
@@ -133,6 +156,117 @@ internal object PanelSyncManager {
         val updated = currentState(appContext).copy(autoSyncOnOpen = enabled)
         updateState(updated)
         return updated
+    }
+
+    /** Start another component through root, without blocking the caller on failures. */
+    private fun amStart(component: String, extra: String = ""): Boolean = runCatching {
+        val process = ProcessBuilder(
+            "su", "-M", "-c",
+            "/system/bin/am start -n $component $extra >/dev/null 2>&1"
+        ).redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
+            .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
+            .start()
+        val finished = process.waitFor(10, TimeUnit.SECONDS)
+        if (process.isAlive) process.destroyForcibly()
+        finished && runCatching { process.exitValue() == 0 }.getOrDefault(false)
+    }.getOrDefault(false)
+
+    private fun researchInstalled(context: Context): Boolean = runCatching {
+        context.packageManager.getApplicationInfo(RESEARCH_PACKAGE, 0)
+    }.isSuccess
+
+    /** Launch the research app so its UI resumes and pulls fresh HealthKit data. */
+    private fun launchResearch(context: Context): Boolean {
+        if (!researchInstalled(context)) return false
+        if (amStart(RESEARCH_COMPONENT)) return true
+        val intent = context.packageManager.getLaunchIntentForPackage(RESEARCH_PACKAGE) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(intent) }.isSuccess
+    }
+
+    /** Bring the panel back to front by reordering (no relaunch, keeps WebView state). */
+    private fun restorePanel(context: Context) {
+        if (amStart(PANEL_COMPONENT, "--activity-reorder-to-front")) return
+        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    /**
+     * 手动同步研究数据（方案三入口 + 方案一实现）：
+     * 面板短暂拉起研究 App，让它正常显示约 3 秒完成 binder 连接 + H5 加载 + 触发同步，
+     * 然后自动 reorder 切回面板；数据库写入后刷新研究摘要。
+     */
+    @Synchronized
+    fun syncResearchData(context: Context): SyncState {
+        val appContext = context.applicationContext
+        val cur = currentState(appContext)
+        if (cur.researchSyncBusy) return cur
+        val pending = cur.copy(
+            researchSyncBusy = true,
+            researchMessage = "正在同步华为创新研究数据…（约 3 秒）",
+        )
+        updateState(pending)
+        researchExecutor.execute { runResearchSyncWorker(appContext) }
+        return pending
+    }
+
+    private fun runResearchSyncWorker(context: Context) {
+        var restoreScheduled = false
+        try {
+            val before = runCatching { PanelExport.researchDatabaseModifiedAt() }.getOrDefault(0L)
+            if (!launchResearch(context)) throw IllegalStateException("未找到华为创新研究应用")
+            // 方案一：让研究 App 前台显示约 3 秒完成同步，再切回面板。
+            Handler(Looper.getMainLooper()).postDelayed({ restorePanel(context) }, RESEARCH_VISIBLE_MS)
+            restoreScheduled = true
+            var changed = false
+            for (round in 1..20) {
+                Thread.sleep(1000)
+                val now = runCatching { PanelExport.researchDatabaseModifiedAt() }.getOrDefault(0L)
+                if (now > before) {
+                    changed = true
+                    break
+                }
+            }
+            val refresh = runCatching { PanelExport.refreshResearchSummary(context) }
+                .getOrDefault(PanelExport.Companion.ResearchRefresh(false, 3, listOf("失败原因暂不可用")))
+            val syncedAt = System.currentTimeMillis()
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putLong(KEY_RESEARCH_LAST_SYNC, syncedAt).apply()
+            synchronized(this) {
+                val updated = currentState(context).copy(
+                    researchSyncBusy = false,
+                    researchLastSyncAt = syncedAt,
+                    researchMessage = when {
+                        refresh.missing > 0 -> "研究数据已检查，暂不可读：${refresh.failures.take(3).joinToString("、")}" +
+                            if (refresh.failures.size > 3) "等 ${refresh.missing} 个数据源" else ""
+                        refresh.changed || changed -> "研究数据已更新"
+                        else -> "研究数据已是最新"
+                    },
+                    revision = state.revision + 1,
+                    syncResult = when {
+                        refresh.missing > 0 -> "partial"
+                        refresh.changed || changed -> "updated"
+                        else -> "unchanged"
+                    },
+                    syncTrigger = "research",
+                )
+                updateState(updated)
+            }
+        } catch (e: Exception) {
+            synchronized(this) {
+                val updated = currentState(context).copy(
+                    researchSyncBusy = false,
+                    researchMessage = "研究数据同步失败：${formatExceptionDetail(e)}",
+                    revision = state.revision + 1,
+                    syncResult = "failed",
+                    syncTrigger = "research",
+                )
+                updateState(updated)
+            }
+        } finally {
+            if (!restoreScheduled) restorePanel(context)
+        }
     }
 
     fun onAppStart(context: Context) {
