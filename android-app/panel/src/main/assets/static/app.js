@@ -993,12 +993,18 @@
 
   function showAppShell() {
     $("app-shell").classList.remove("hidden");
+    // 按钮高亮必须反映用户的持久化偏好(pref 可为 auto/light/dark)，
+    // 而不是解析后的实际外观 theme（只有 light/dark）。用 getTheme() 会导致
+    // "自动"模式在启动时永远不被选中，白天显示成浅色、晚上显示成深色，
+    // 让用户误以为主题偏好丢失。统一走 applyThemeLabels 与 applyTheme 一致。
+    const pref = getThemeMode();
     const theme = getTheme();
+    applyThemeLabels(pref, theme);
     document.querySelectorAll("#more-theme-segmented .seg-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.themeVal === theme);
+      const active = b.dataset.themeVal === pref;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
     });
-    const lbl = $("sidebar-theme-label");
-    if (lbl) lbl.textContent = theme === "dark" ? "浅色外观" : "深色外观";
   }
 
   function openLocalImport() {
