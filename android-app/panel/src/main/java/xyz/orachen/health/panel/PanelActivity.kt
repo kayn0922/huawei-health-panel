@@ -219,6 +219,7 @@ class PanelActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        PanelSyncManager.onResearchAppReturned(applicationContext)
         val prefs = getSharedPreferences("panel_prefs", Context.MODE_PRIVATE)
         if (prefs.getString("ui_theme_mode", "auto") == "auto") {
             val dark = resolveThemeMode("auto")

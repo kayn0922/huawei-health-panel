@@ -1292,7 +1292,7 @@
     button.classList.toggle("is-busy", busy);
     if (!status) return;
     if (busy) {
-      status.textContent = localSyncState.research_message || "正在同步研究数据…（约 3 秒）";
+      status.textContent = localSyncState.research_message || "研究 App 已打开；完成同步后请手动返回面板";
       return;
     }
     const when = researchSyncTimeLabel(localSyncState.research_last_sync_at);
