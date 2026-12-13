@@ -7609,7 +7609,6 @@
     const pathGroup = (paths, cls, style) =>
       `<g class="${cls}"${style ? ` style="${style}"` : ""}>${(paths || []).map((d) => `<path d="${d}"/>`).join("")}</g>`;
     // Discrete grade colors; never turn missing/unsupported classifications into "normal".
-    // These grades are based on estimated segment rates, not raw impedance measurements.
     const segmentColor = (part) => ({
       low: "var(--bc-low)",
       normal: "var(--bc-normal)",
@@ -7649,7 +7648,7 @@
           <span><i class="bc-dot bc-high"></i>偏高</span>
           <span><i class="bc-dot bc-unknown"></i>未分类</span>
         </div>
-        <p class="bc-segment-rate-note">颜色表示${isFat ? "脂肪" : "骨骼肌"}估算分段率判级；${isFat ? "参考华为 H5 成人参考界限" : "参考华为 H5 质量界限换算值"}。分段率的分母由人体测量学比例估算，并非秤端分段阻抗实测；缺少适用资料或参考值时以灰色显示“未分类”。</p>
+        <p class="bc-segment-rate-note">颜色表示${isFat ? "脂肪估算分段率判级（成人阈值参考华为 H5）" : "骨骼肌质量判级（华为 H5 成人参考界限）"}。${isFat ? "脂肪分段率分母由人体测量学比例估算，并非秤端分段阻抗实测；" : "骨骼肌等级直接按秤端记录的分段质量（kg）与参考界限比较；旁列分段率仅为人体测量学估值，非判级依据。"}缺少适用资料或参考值时以灰色显示“未分类”。</p>
       </section>`;
   }
 

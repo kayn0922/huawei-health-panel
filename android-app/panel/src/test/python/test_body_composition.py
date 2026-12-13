@@ -136,7 +136,11 @@ class BodyCompositionTest(unittest.TestCase):
         self.assertEqual(fat["trunk"]["status_tone"], "normal")
         limits = muscle["right_arm"]
         self.assertAlmostEqual(limits["reference_low_rate_pct"], limits["reference_low_kg"] * 100 / limits["estimated_segment_mass_kg"])
-        self.assertIn(limits["status_tone"], ("low", "normal", "high"))
+        # Official H5 adult male values: weight reference uses BMI-like 22.0
+        # (index 11); age 44 uses upper-limb coefficient index 5.
+        self.assertEqual((limits["reference_low_kg"], limits["reference_high_kg"]), (2.6, 3.5))
+        self.assertEqual(limits["status_tone"], "high")
+        self.assertGreater(limits["segment_rate_pct"], 90)  # display-only estimate, not grade input
 
     def test_legacy_panel_backfills_all_body_records_during_incremental_sync(self):
         self.insert(self.prior, {2004: 77.6, 2001: 19.4})
