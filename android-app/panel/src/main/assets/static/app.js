@@ -7608,13 +7608,13 @@
     const anatomy = window.BODY_ANATOMY_PATHS || {};
     const pathGroup = (paths, cls, style) =>
       `<g class="${cls}"${style ? ` style="${style}"` : ""}>${(paths || []).map((d) => `<path d="${d}"/>`).join("")}</g>`;
-    // Huawei legend is discrete: low=blue, normal=green, high=orange.
-    // Keep anatomy geometry and labels unchanged; only map the existing grade tone to color.
+    // Discrete grade colors; never turn missing/unsupported classifications into "normal".
+    // These grades are based on estimated segment rates, not raw impedance measurements.
     const segmentColor = (part) => ({
-      low: "#5EA1FF",
-      normal: "#64BB5C",
-      high: "#FF7500",
-    }[part.status_tone] || "#64BB5C");
+      low: "var(--bc-low)",
+      normal: "var(--bc-normal)",
+      high: "var(--bc-high)",
+    }[part.status_tone] || "var(--text-3)");
     const segmentGroups = parts.map((part) =>
       pathGroup(anatomy[part.key], "bc-anat-seg", `--bc-color:${segmentColor(part)}`)
     ).join("");
@@ -7647,8 +7647,9 @@
           <span><i class="bc-dot bc-low"></i>偏低</span>
           <span><i class="bc-dot bc-normal"></i>标准</span>
           <span><i class="bc-dot bc-high"></i>偏高</span>
+          <span><i class="bc-dot bc-unknown"></i>未分类</span>
         </div>
-        <p class="bc-segment-rate-note">${isFat ? "脂肪等级按估算分段率及华为 H5 成人参考界限判定" : "骨骼肌等级按估算分段率及华为 H5 质量界限换算判定"}；分段总质量为人体测量学模型估值，并非秤端实测。</p>
+        <p class="bc-segment-rate-note">颜色表示${isFat ? "脂肪" : "骨骼肌"}估算分段率判级；${isFat ? "参考华为 H5 成人参考界限" : "参考华为 H5 质量界限换算值"}。分段率的分母由人体测量学比例估算，并非秤端分段阻抗实测；缺少适用资料或参考值时以灰色显示“未分类”。</p>
       </section>`;
   }
 
@@ -8332,44 +8333,36 @@
   }
 
 
-  // body split into 左右臂 / 躯干 / 左右腿 — no impedance inversion involved.
+  // body split into 左右臂 / 躯干 / 左右腿. Grades are estimates, not impedance inversion.
   function bodySilhouetteHtml(segments, mode = "muscle") {
-    if (!segments?.available || !(segments.parts || []).length) {
+    const groups = segments || {};
+    const fatByKey = Object.fromEntries((groups.fat || []).map((part) => [part.key, part]));
+    const muscleByKey = Object.fromEntries((groups.muscle || []).map((part) => [part.key, part]));
+    const keys = [...new Set([...Object.keys(fatByKey), ...Object.keys(muscleByKey)])];
+    const parts = keys.map((key) => {
+      const fat = fatByKey[key] || {};
+      const muscle = muscleByKey[key] || {};
+      return {
+        key, label: fat.label || muscle.label || key,
+        fat_kg: fat.mass_kg, muscle_kg: muscle.mass_kg,
+        fat_pct: fat.segment_rate_pct, muscle_pct: muscle.segment_rate_pct,
+        fat_status_tone: fat.status_tone, muscle_status_tone: muscle.status_tone,
+        fat_status_label: fat.status_label, muscle_status_label: muscle.status_label,
+      };
+    });
+    if (!groups.has_segmental || !parts.length) {
       return '<div class="card-note">本次测量没有分段成分。华为体脂秤站立称重后会写入左右臂、躯干和左右腿的肌肉与脂肪量。</div>';
     }
     const field = mode === "fat" ? "fat_kg" : "muscle_kg";
-    const byKey = Object.fromEntries(segments.parts.map((p) => [p.key, p]));
-    const nums = segments.parts.map((p) => Number(p[field])).filter(Number.isFinite);
-    // Rank-based shading: with only five parts an absolute min/max scale always
-    // renders "pale arms, dark legs" because limbs differ by design. Ranking keeps
-    // the five segments comparable while preserving their order.
-    const sorted = [...new Set(nums)].sort((a, b) => a - b);
-    const ratio = (key) => {
-      const part = byKey[key];
-      const value = Number(part?.[field]);
-      if (!Number.isFinite(value)) return null;
-      if (sorted.length <= 1) return 0.5;
-      const at = sorted.indexOf(value);
-      return at < 0 ? 0.5 : at / (sorted.length - 1);
+    const toneField = mode === "fat" ? "fat_status_tone" : "muscle_status_tone";
+    const byKey = Object.fromEntries(parts.map((p) => [p.key, p]));
+    const fillFor = (key) => {
+      const tone = byKey[key]?.[toneField];
+      return tone === "low" ? "var(--bc-low)" : tone === "normal" ? "var(--bc-normal)" :
+        tone === "high" ? "var(--bc-high)" : "var(--text-3)";
     };
-
-    // Heat scale: low values keep the surface colour, high values go deep, so the
-    // figure reads like a scale report instead of five flat grey blocks.
-    const dark = getTheme() === "dark";
-    const hue = mode === "fat" ? 26 : 148;
-    const sat = mode === "fat" ? 78 : 58;
-    const lLow = dark ? 32 : 80;
-    const lHigh = dark ? 66 : 35;
-    const scaleFill = (r) => {
-      if (r == null) return { fill: "var(--body-track)", ink: "var(--text-3)" };
-      const l = lLow + (lHigh - lLow) * r;
-      return {
-        fill: `hsl(${hue} ${sat}% ${l.toFixed(1)}%)`,
-        ink: l > 58 ? "#141416" : "#FFFFFF",
-      };
-    };
-    const cLow = `hsl(${hue} ${sat}% ${lLow}%)`;
-    const cHigh = `hsl(${hue} ${sat}% ${lHigh}%)`;
+    const legendTone = (tone) => tone === "low" ? "bc-low" : tone === "normal" ? "bc-normal" :
+      tone === "high" ? "bc-high" : "bc-unknown";
 
     // Standing front view: shoulders taper into a waist and flare at the hips, arms
     // hang slightly away from the body, legs taper to the ankles.
@@ -8383,31 +8376,36 @@
       left_leg: [99, 270],
       right_leg: [141, 270],
     };
+    const dark = getTheme() === "dark";
     const edge = dark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.85)";
     const partGroup = (key, path, mirror = false) => {
       const part = byKey[key];
-      const value = Number(part?.[field]);
-      const { fill, ink } = scaleFill(ratio(key));
+      const rawValue = part?.[field];
+      const value = rawValue == null || rawValue === "" ? NaN : Number(rawValue);
+      const fill = fillFor(key);
       const [tx, ty] = LABEL_POS[key];
       const aria = part && Number.isFinite(value)
         ? `${part.label}${mode === "fat" ? "脂肪" : "肌肉"} ${fmtNum(value, 2)} 千克`
         : `${byKey[key]?.label || ""}暂无数据`;
       return `<g class="body-part" data-body-part="${key}" role="button" tabindex="0" aria-label="${escapeHtml(aria)}">
         <path d="${path}" fill="${fill}" stroke="${edge}" stroke-width="1.1" stroke-linejoin="round"${mirror ? ' transform="translate(240 0) scale(-1 1)"' : ""}/>
-        ${Number.isFinite(value) ? `<text class="body-part-value" x="${tx}" y="${ty}" text-anchor="middle" fill="${ink}">${fmtNum(value, 1)}</text>` : ""}
+        ${Number.isFinite(value) ? `<text class="body-part-value" x="${tx}" y="${ty}" text-anchor="middle" fill="var(--text-1)">${fmtNum(value, 1)}</text>` : ""}
       </g>`;
     };
 
-    const legendRows = segments.parts.map((part) => {
-      const active = Number.isFinite(Number(part[field]));
+    const legendRows = parts.map((part) => {
+      const active = part[field] != null && Number.isFinite(Number(part[field]));
+      const percentage = part[mode === "fat" ? "fat_pct" : "muscle_pct"];
+      const statusLabel = part[mode === "fat" ? "fat_status_label" : "muscle_status_label"];
+      const tone = part[toneField];
       return `<button type="button" class="body-seg-row" data-body-part="${part.key}">
-        <span class="body-seg-name"><i class="body-seg-dot" style="background:${scaleFill(ratio(part.key)).fill}"></i>${escapeHtml(part.label)}</span>
+        <span class="body-seg-name"><i class="bc-dot ${legendTone(tone)}"></i>${escapeHtml(part.label)}</span>
         <span class="body-seg-muscle ${mode === "muscle" ? "is-active" : ""}">${Number.isFinite(Number(part.muscle_kg)) ? fmtNum(part.muscle_kg, 2) : "—"}<small>kg</small></span>
         <span class="body-seg-fat ${mode === "fat" ? "is-active" : ""}">${Number.isFinite(Number(part.fat_kg)) ? fmtNum(part.fat_kg, 2) : "—"}<small>kg</small></span>
-        <span class="body-seg-pct">${active && Number.isFinite(Number(part[mode === "fat" ? "fat_pct" : "muscle_pct"])) ? `${fmtNum(part[mode === "fat" ? "fat_pct" : "muscle_pct"], 0)}%` : "—"}</span>
+        <span class="body-seg-pct">${active && Number.isFinite(Number(percentage)) ? `${fmtNum(percentage, 1)}%` : "—"}${statusLabel ? `<small>${escapeHtml(statusLabel)}</small>` : `<small>未分类</small>`}</span>
       </button>`;
     }).join("");
-    const balance = segments.balance || {};
+    const balance = groups.balance || {};
     // 肌肉/脂肪 两种模式各用各的左右差，否则脂肪视图会显示肌肉差值。
     const isFat = mode === "fat";
     const legGap = isFat ? balance.leg_fat_diff_kg : balance.leg_diff_kg;
@@ -8418,12 +8416,14 @@
       Number.isFinite(Number(armGap)) ? `双臂${layerName}差 ${fmtNum(armGap, 2)} kg` : "",
     ].filter(Boolean).join(" · ");
 
+    const totalFat = parts.reduce((sum, part) => sum + (Number.isFinite(Number(part.fat_kg)) ? Number(part.fat_kg) : 0), 0);
+    const totalMuscle = parts.reduce((sum, part) => sum + (Number.isFinite(Number(part.muscle_kg)) ? Number(part.muscle_kg) : 0), 0);
     return `<div class="body-silhouette-head">
       <div class="body-seg-mode" role="group" aria-label="人体成分显示">
         <button type="button" class="${mode === "muscle" ? "active" : ""}" data-body-seg-mode="muscle" aria-pressed="${mode === "muscle"}">肌肉</button>
         <button type="button" class="${mode === "fat" ? "active" : ""}" data-body-seg-mode="fat" aria-pressed="${mode === "fat"}">脂肪</button>
       </div>
-      <span class="body-silhouette-date">${escapeHtml(segments.date || "")}</span>
+      <span class="body-silhouette-date">${escapeHtml(groups.date || "")}</span>
     </div>
     <div class="body-silhouette-stage">
       <svg class="body-silhouette-svg" viewBox="0 0 240 372" role="img" aria-label="人体分段${mode === "fat" ? "脂肪" : "肌肉"}分布图">
@@ -8437,16 +8437,17 @@
         <ellipse class="body-figure-head" cx="120" cy="27" rx="17.5" ry="20"/>
       </svg>
     </div>
-    <div class="body-scale">
-      <span>低</span>
-      <i class="body-scale-bar" style="background:linear-gradient(90deg, ${cLow}, ${cHigh})"></i>
-      <span>高</span>
-      <em>分段${mode === "fat" ? "脂肪" : "肌肉"}分布</em>
+    <div class="body-scale body-grade-legend">
+      <span><i class="bc-dot bc-low"></i>偏低</span>
+      <span><i class="bc-dot bc-normal"></i>标准</span>
+      <span><i class="bc-dot bc-high"></i>偏高</span>
+      <span><i class="bc-dot bc-unknown"></i>未分类</span>
     </div>
     <div class="body-silhouette-totals">
-      <span>${mode === "fat" ? "分段脂肪合计" : "分段肌肉合计"}<strong>${fmtNum(mode === "fat" ? segments.total_fat_kg : segments.total_muscle_kg, 2)}<small>kg</small></strong></span>
+      <span>${mode === "fat" ? "分段脂肪合计" : "分段肌肉合计"}<strong>${fmtNum(mode === "fat" ? totalFat : totalMuscle, 2)}<small>kg</small></strong></span>
       ${balanceText ? `<span class="body-silhouette-balance">${escapeHtml(balanceText)}</span>` : ""}
     </div>
+    <p class="card-note">颜色按同一部位的估算分段率及参考界限判级，不比较左右臂、躯干和腿的原始公斤数。分段率分母为人体测量学估值，并非分段阻抗实测；灰色表示缺少可用判级依据。</p>
     <div class="body-seg-table">
       <div class="body-seg-row is-head"><span class="body-seg-name">部位</span><span class="body-seg-muscle">肌肉</span><span class="body-seg-fat">脂肪</span><span class="body-seg-pct">${mode === "fat" ? "脂肪率" : "肌肉率"}</span></div>
       ${legendRows}
