@@ -32,6 +32,10 @@ _HUAWEI_FAT_RATE_BANDS = {
     "leg": ((28.4, 37.3), (15.0, 22.6)),
     "trunk": ((17.5, 30.0), (14.0, 27.0)),
 }
+# Research reference for trunk/appendicular fat-mass ratio (Xiao et al., 2016,
+# Table 7) is not applied as a device-level grade: the panel's segment values
+# come from BIA, while the study used DXA on a specific scanner. Until agreement
+# is validated, report the raw ratio only and do not infer a percentile or tone.
 # Huawei Health H5 segmental skeletal-muscle reference coefficients.
 # H5 gender index: female=0, male=1. Adult body-weight reference always uses
 # the last BODY_WEIGHTS column (index 11); limb/trunk coefficients use age bands.
@@ -277,6 +281,33 @@ def _huawei_muscle_limits(record, area):
     return base
 
 
+def _body_fat_distribution(record):
+    required = ("fat_trunk_kg", "fat_left_arm_kg", "fat_right_arm_kg", "fat_left_leg_kg", "fat_right_leg_kg")
+    values = [record.get(key) for key in required]
+    if any(value is None for value in values):
+        return {
+            "available": False,
+            "metric": "trunk_appendicular_fat_mass_ratio",
+            "value": None,
+            "trunk_fat_kg": None,
+            "appendicular_fat_kg": None,
+            "reference": "Chinese adult DXA (Xiao et al., 2016), Table 7",
+            "note": "需要完整五段脂肪质量；当前只展示区域比值，不映射为分位或等级。",
+        }
+    trunk, left_arm, right_arm, left_leg, right_leg = values
+    appendicular = left_arm + right_arm + left_leg + right_leg
+    ratio = trunk / appendicular if trunk >= 0 and appendicular > 0 else None
+    return {
+        "available": ratio is not None,
+        "metric": "trunk_appendicular_fat_mass_ratio",
+        "value": ratio,
+        "trunk_fat_kg": trunk,
+        "appendicular_fat_kg": appendicular,
+        "reference": "Chinese adult DXA (Xiao et al., 2016), Table 7",
+        "note": "躯干脂肪量÷双臂与双腿脂肪量之和。DXA研究人群参考不能直接视为BIA华为设备的等级阈值；跨设备一致性未验证，因此不显示百分位或高低分类。",
+    }
+
+
 def _segments(record):
     categories = {"fat": [], "muscle": []}
     if record["scale_electrode_type"] != 2:
@@ -456,6 +487,7 @@ def get_body_composition_detail(db_path, start_ms=None, limit=60):
         "next_start_ms": newer["start_ms"] if newer else None,
         "advice": _advice(metrics), "metrics": metrics, "composition": _composition(record),
         "segments": _segments(record), "peer_comparison": _peer_comparison(record),
+        "body_fat_distribution": _body_fat_distribution(record),
         "trend_history": trend, "total_count": total,
     }
 
@@ -673,5 +705,6 @@ def get_body_huawei_detail(db_path, start_ms=None, limit=60):
             "muscle": segments.get("muscle", []),
         },
         "latest_record": record,
+        "body_fat_distribution": detail.get("body_fat_distribution"),
         "record": record,
     }

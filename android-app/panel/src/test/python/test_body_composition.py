@@ -126,7 +126,16 @@ class BodyCompositionTest(unittest.TestCase):
             2065: 2.2406738, 2066: 2.1751308, 2067: .72159064, 2068: .6393065, 2069: 9.209748,
         })
         import_snapshot(self.source, self.panel, 480)
-        segments = get_body_composition_detail(self.panel)["segments"]
+        detail = get_body_composition_detail(self.panel)
+        segments = detail["segments"]
+        distribution = detail["body_fat_distribution"]
+        appendicular = .72159064 + .6393065 + 2.2406738 + 2.1751308
+        self.assertTrue(distribution["available"])
+        self.assertAlmostEqual(distribution["value"], 9.209748 / appendicular)
+        self.assertEqual(distribution["appendicular_fat_kg"], appendicular)
+        self.assertNotIn("percentile", distribution)
+        self.assertNotIn("status_tone", distribution)
+        self.assertIn("跨设备一致性未验证", distribution["note"])
         fat = {part["key"]: part for part in segments["fat"]}
         muscle = {part["key"]: part for part in segments["muscle"]}
         self.assertAlmostEqual(fat["trunk"]["estimated_segment_mass_kg"], 77.65 * .497)

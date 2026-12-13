@@ -7597,6 +7597,20 @@
     left_leg: { line: "M182 158 L198 170 H306", x: 306, y: 164, mirror: true },
   };
 
+  function renderBodyFatDistribution(data) {
+    const item = data.body_fat_distribution;
+    if (!item) return "";
+    if (!item.available) {
+      return `<section class="card bc-segment-card"><h2>脂肪区域分布参考</h2><p class="card-note">${escapeHtml(item.note || "当前记录不足以计算")}</p></section>`;
+    }
+    return `<section class="card bc-segment-card bc-fat-distribution-card">
+      <h2>脂肪区域分布参考</h2>
+      <div class="bc-segment-total">躯干 / 四肢脂肪量比 ${fmtNum(item.value, 2)}</div>
+      <p class="card-note">${escapeHtml(item.note || "")}</p>
+      <p class="card-note">参考：中国成人 DXA 研究（Xiao 等，2016，表7）；目前仅供区域比值观察，不影响下方五段人体图的颜色判级。</p>
+    </section>`;
+  }
+
   function renderBodySegments(kind, data, unit) {
     const isFat = kind === "fat";
     const title = isFat ? "脂肪" : "骨骼肌";
@@ -8674,7 +8688,7 @@
           ${data.metrics.map((metric) => bodyMetricTile(metric, unit)).join("")}
         </div>
         ${renderBodyCompositionDonut(data, unit)}
-        ${data.segments.has_segmental ? renderBodySegments("fat", data, unit) + renderBodySegments("muscle", data, unit) : ""}
+        ${data.segments.has_segmental ? renderBodyFatDistribution(data) + renderBodySegments("fat", data, unit) + renderBodySegments("muscle", data, unit) : ""}
         ${renderBodyPeerComparison(data.peer_comparison, unit)}
         <section class="card bc-trend-card">
           <h2>历史趋势</h2>
