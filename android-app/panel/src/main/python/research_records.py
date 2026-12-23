@@ -25,15 +25,30 @@ def rows(db, query):
         return None
 
 
+DATETIME_FORMATS = (
+    "%Y%m%d", "%Y%m%d%H%M", "%Y%m%d%H%M%S",
+    "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f",
+    "%Y-%m-%dT%H:%M", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d",
+)
+
+
 def timestamp(value):
     if isinstance(value, str):
-        for fmt in ("%Y%m%d", "%Y-%m-%d"):
+        text = value.strip()
+        for fmt in DATETIME_FORMATS:
             try:
-                return int(datetime.strptime(value, fmt).timestamp() * 1000)
+                return int(datetime.strptime(text, fmt).timestamp() * 1000)
             except ValueError:
                 pass
-    if type(value) in (float, int) and 946684800000 <= value < 4102444800000:
-        return int(value)
+        if text.isdigit():
+            value = int(text)
+        else:
+            return None
+    if type(value) in (float, int):
+        if 946684800000 <= value < 4102444800000:
+            return int(value)
+        if 946684800 <= value < 4102444800:
+            return int(value * 1000)
     return None
 
 
@@ -49,6 +64,48 @@ def series(db, query, keys):
         return None
     return [{"time": time, "record_id": row_id, **dict(zip(keys, map(clean, values)))}
             for row_id, raw_time, *values in records if (time := timestamp(raw_time)) is not None]
+
+
+def table_columns(db, table):
+    try:
+        return {row[1].upper() for row in db.execute(f"PRAGMA table_info({table})")}
+    except sqlite3.DatabaseError:
+        return set()
+
+
+def table_series(db, table, time_column, mapping):
+    """Project numeric display fields while tolerating older database schemas."""
+    available = table_columns(db, table)
+    if not available or time_column.upper() not in available:
+        return None
+    pairs = [(column, key) for column, key in mapping if column.upper() in available]
+    select = ", ".join([time_column] + [column for column, _ in pairs])
+    records = rows(db, f"SELECT rowid, {select} FROM {table}")
+    if records is None:
+        return None
+    keys = tuple(key for _, key in pairs)
+    return [{"time": time, "record_id": row_id, **dict(zip(keys, map(clean, values)))}
+            for row_id, raw_time, *values in records if (time := timestamp(raw_time)) is not None]
+
+
+def _medical_value(raw, limit=4000):
+    """Keep parsed blood-report values as JSON objects or bounded plain text."""
+    if raw is None:
+        return None
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8", "replace")
+    if not isinstance(raw, str):
+        return clean(raw)
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, (dict, list)):
+            return parsed
+    except (TypeError, ValueError):
+        pass
+    return text[:limit]
 
 
 def apnea(db):
@@ -105,14 +162,68 @@ PROJECTIONS = {
         "oxygen_detail": ("SELECT start_time_stamp, data_len FROM t_huawei_research_bloodpressure_spo2", ("count",)),
     }),
     LIVER: ("research_liver", {
-        # Daily smoothed level, exactly the number shown in the official study card.
-        "samples": ("SELECT DAY, LIVER_FAT_LEVEL, MEASURE_COUNT, VALID_COUNT FROM LIVER_STATISTICS_BEAN", ("value", "count", "valid")),
+        # Daily smoothed level; BLOOD_VALID marks points derived from blood parameters.
+        "samples": ("SELECT DAY, LIVER_FAT_LEVEL, MEASURE_COUNT, VALID_COUNT, ALG_COUNT, BLOOD_VALID FROM LIVER_STATISTICS_BEAN", ("value", "count", "valid", "alg_count", "blood_valid")),
         # Each scale measurement that was fed into the liver-fat algorithm.
-        "details": ("SELECT START_TIME, LIVER_FAT_LVL_SMTH, LIVER_FAT_LVL_ORIG, BFR, VFL, BMI, WEIGHT, LIVER_FAT_CAP_BC, TREND_CODE FROM WEIGHT_DATA_BEAN", ("value", "original", "body_fat_rate", "visceral_fat", "bmi", "weight_kg", "capacity", "trend_code")),
+        "details": ("SELECT START_TIME, LIVER_FAT_LVL_SMTH, LIVER_FAT_LVL_ORIG, BFR, VFL, BMI, WEIGHT, LIVER_FAT_CAP_BC, LIVER_FAT_CAP_BLOOD, TREND_CODE, BLOOD_VALID, BLOOD_RPT_RCD_TIME FROM WEIGHT_DATA_BEAN", ("value", "original", "body_fat_rate", "visceral_fat", "bmi", "weight_kg", "capacity", "blood_capacity", "trend_code", "blood_valid", "blood_report_time")),
         # Daily algorithm snapshots (kept short; no raw impedance packets).
-        "history": ("SELECT DAY, LIVER_FAT_LEVEL, WEIGHT FROM ALG_HISTORY_BEAN", ("value", "weight_kg")),
+        "history": ("SELECT DAY, LIVER_FAT_LEVEL, WEIGHT, BLOOD_VALID, BLOOD_RPT_RCD_TIME FROM ALG_HISTORY_BEAN", ("value", "weight_kg", "blood_valid", "blood_report_time")),
     }),
 }
+
+LIVER_TABLE_SERIES = {
+    "samples": ("LIVER_STATISTICS_BEAN", "DAY", (
+        ("LIVER_FAT_LEVEL", "value"), ("MEASURE_COUNT", "count"), ("VALID_COUNT", "valid"),
+        ("ALG_COUNT", "alg_count"), ("BLOOD_VALID", "blood_valid"),
+    )),
+    "details": ("WEIGHT_DATA_BEAN", "START_TIME", (
+        ("LIVER_FAT_LVL_SMTH", "value"), ("LIVER_FAT_LVL_ORIG", "original"),
+        ("BFR", "body_fat_rate"), ("VFL", "visceral_fat"), ("BMI", "bmi"),
+        ("WEIGHT", "weight_kg"), ("LIVER_FAT_CAP_BC", "capacity"),
+        ("LIVER_FAT_CAP_BLOOD", "blood_capacity"), ("TREND_CODE", "trend_code"),
+        ("BLOOD_VALID", "blood_valid"), ("BLOOD_RPT_RCD_TIME", "blood_report_time"),
+    )),
+    "history": ("ALG_HISTORY_BEAN", "DAY", (
+        ("LIVER_FAT_LEVEL", "value"), ("WEIGHT", "weight_kg"),
+        ("BLOOD_VALID", "blood_valid"), ("BLOOD_RPT_RCD_TIME", "blood_report_time"),
+    )),
+}
+
+
+def blood_reports(db):
+    """Read locally stored blood-test results from the liver-fat study database."""
+    available = table_columns(db, "MEDICAL_RESULT_BEAN")
+    if not {"TIME", "LIVER_FUNCTION", "BLOOD_ROUTINE", "BLOOD_LIPID"}.issubset(available):
+        return None
+    columns = ["TIME", "LIVER_FUNCTION", "BLOOD_ROUTINE", "BLOOD_LIPID"]
+    for extra in ("SUBMIT_TIME", "FROM_LABEL", "IS_UP_LOAD_PARSE", "IS_UP_LOAD_RESEARCH"):
+        if extra in available:
+            columns.append(extra)
+    records = rows(db, "SELECT " + ", ".join(columns) + " FROM MEDICAL_RESULT_BEAN")
+    if records is None:
+        return None
+    index = {name: position for position, name in enumerate(columns)}
+    reports = []
+    for row in records:
+        time = timestamp(row[index["TIME"]]) or timestamp(row[index.get("SUBMIT_TIME")])
+        if not time:
+            continue
+        report = {
+            "time": time,
+            "liver_function": _medical_value(row[index["LIVER_FUNCTION"]]),
+            "blood_routine": _medical_value(row[index["BLOOD_ROUTINE"]]),
+            "blood_lipid": _medical_value(row[index["BLOOD_LIPID"]]),
+        }
+        if "FROM_LABEL" in index:
+            report["label"] = row[index["FROM_LABEL"]]
+        if "IS_UP_LOAD_PARSE" in index:
+            report["parsed"] = clean(row[index["IS_UP_LOAD_PARSE"]])
+        if "IS_UP_LOAD_RESEARCH" in index:
+            report["uploaded"] = clean(row[index["IS_UP_LOAD_RESEARCH"]])
+        if any(report[key] is not None for key in ("liver_function", "blood_routine", "blood_lipid")):
+            reports.append(report)
+    return sorted(reports, key=lambda row: row["time"])
+
 
 
 def signal_preview(raw):
@@ -159,10 +270,19 @@ def augment(source, result, open_db, source_name):
             continue
         with closing(open_db(path)) as db:
             target = result[metric]
-            for key, (query, fields) in projections.items():
-                records = series(db, query, fields)
-                if records is not None:
-                    target[key] = sorted(records, key=lambda row: row["time"])
+            if source_name == LIVER:
+                for key, (table, time_column, mapping) in LIVER_TABLE_SERIES.items():
+                    records = table_series(db, table, time_column, mapping)
+                    if records is not None:
+                        target[key] = sorted(records, key=lambda row: row["time"])
+                reports = blood_reports(db)
+                if reports is not None:
+                    target["blood_reports"] = reports
+            else:
+                for key, (query, fields) in projections.items():
+                    records = series(db, query, fields)
+                    if records is not None:
+                        target[key] = sorted(records, key=lambda row: row["time"])
             for key, (table, time_column, data_column) in SIGNALS.get(name, {}).items():
                 signals = rows(db, f"SELECT rowid, {time_column}, {data_column} FROM {table}")
                 if signals is None:

@@ -1272,35 +1272,13 @@
     }
   }
 
-  function researchSyncTimeLabel(ms) {
-    if (!Number(ms) || Number(ms) <= 0) return "";
-    const date = new Date(Number(ms));
-    if (Number.isNaN(date.getTime())) return "";
-    const today = new Date();
-    const clock = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-    if (date.toDateString() === today.toDateString()) return `今天 ${clock}`;
-    return `${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
-  }
-
   function renderResearchSyncState() {
     const button = $("research-sync-button");
-    const status = $("research-sync-status");
     if (!button) return;
     const busy = Boolean(localSyncState.research_sync_busy);
     button.disabled = busy;
     button.setAttribute("aria-busy", busy ? "true" : "false");
     button.classList.toggle("is-busy", busy);
-    if (!status) return;
-    if (busy) {
-      status.textContent = localSyncState.research_message || "研究 App 已打开；完成同步后请手动返回面板";
-      return;
-    }
-    const when = researchSyncTimeLabel(localSyncState.research_last_sync_at);
-    const message = localSyncState.research_message;
-    if (message && when) status.textContent = `${message} · ${when}`;
-    else if (message) status.textContent = message;
-    else if (when) status.textContent = `上次同步 ${when}`;
-    else status.textContent = "从华为运动健康同步最新研究数据";
   }
 
   async function triggerResearchSync() {
@@ -3805,22 +3783,55 @@
   }
 
   // ===== liver-fat research (ported) =====
+  // Official liver-fat study H5: 0-3.9 low, 4-6.9 middle, 7-10 high.
+  // Point colors match generateFattyStatisticChartOptions (#91CC75/#EC8300/#D94142).
   function liverRisk(value) {
     const v = Number(value);
-    if (!Number.isFinite(v)) return { label: "—", color: "var(--text-2)" };
-    if (v < 4) return { label: "低风险", color: "var(--apple-green)" };
-    if (v < 7) return { label: "中风险", color: "var(--apple-orange)" };
-    return { label: "高风险", color: "var(--apple-red)" };
+    if (!Number.isFinite(v)) return { label: "—", color: "var(--text-2)", point: "var(--text-2)" };
+    if (v < 4) return { label: "低风险", color: "#5BA854", point: "#91CC75" };
+    if (v < 7) return { label: "中风险", color: "#EC8300", point: "#EC8300" };
+    return { label: "高风险", color: "#D94142", point: "#D94142" };
+  }
+
+  function formatBloodItems(value) {
+    if (value == null) return "";
+    if (typeof value === "string") return escapeHtml(value.slice(0, 400));
+    if (Array.isArray(value)) {
+      return value.slice(0, 12).map(item => {
+        if (item && typeof item === "object") {
+          return Object.entries(item).slice(0, 10)
+            .map(([key, val]) => `${escapeHtml(key)} ${escapeHtml(typeof val === "object" ? JSON.stringify(val) : String(val))}`)
+            .join(" · ");
+        }
+        return escapeHtml(String(item));
+      }).join("；");
+    }
+    if (typeof value === "object") {
+      return Object.entries(value).slice(0, 12)
+        .map(([key, val]) => `${escapeHtml(key)} ${escapeHtml(typeof val === "object" ? JSON.stringify(val) : String(val))}`)
+        .join(" · ");
+    }
+    return escapeHtml(String(value));
   }
 
   function renderLiverResearchDetail(body, data) {
     body.dataset.mountedMetric = data.metric;
-    const samples = (data.samples || []).filter(row => Number.isFinite(Number(row.value)));
     const details = (data.details || []).filter(row => Number.isFinite(Number(row.value)));
+    // Daily samples use DAY (00:00:00); replace their midnight timestamp with
+    // the actual weigh-in time of the latest measurement on the same calendar day.
+    const lastDetailTimeByDay = new Map();
+    for (const row of details) {
+      const day = new Date(row.time).toDateString();
+      if (!lastDetailTimeByDay.has(day) || row.time > lastDetailTimeByDay.get(day)) {
+        lastDetailTimeByDay.set(day, row.time);
+      }
+    }
+    const samples = (data.samples || []).filter(row => Number.isFinite(Number(row.value))).map(row => {
+      const actual = lastDetailTimeByDay.get(new Date(row.time).toDateString());
+      return actual ? { ...row, time: actual } : row;
+    });
     const latest = samples.at(-1);
     const latestDetail = details.at(-1);
-    // The daily sample is stamped at 00:00; the official card shows the actual
-    // weigh-in time, so prefer the newest measurement when available.
     const evaluationTime = latestDetail?.time || latest?.time;
     const latestRisk = liverRisk(latest?.value);
     const dateLabel = time => new Date(time).toLocaleString("zh-CN", { hour12: false });
@@ -3864,6 +3875,15 @@
         ${Number.isFinite(Number(row.body_fat_rate)) ? ` · 体脂 ${fmtNum(row.body_fat_rate, 1)}%` : ""}
         ${Number.isFinite(Number(row.visceral_fat)) ? ` · 内脏脂肪 ${fmtNum(row.visceral_fat, 0)}` : ""}
       </span></div>`).join("");
+    const bloodReports = (data.blood_reports || []).slice(-6).reverse();
+    const bloodRows = bloodReports.map(row => {
+      const values = [
+        row.liver_function && `肝功能 ${formatBloodItems(row.liver_function)}`,
+        row.blood_routine && `血常规 ${formatBloodItems(row.blood_routine)}`,
+        row.blood_lipid && `血脂 ${formatBloodItems(row.blood_lipid)}`,
+      ].filter(Boolean).join(" · ");
+      return `<div class="kv-row"><span class="kv-k">${escapeHtml(dateLabel(row.time))}</span><span class="kv-v">${values}</span></div>`;
+    }).join("");
     const liverChartId = registerChartScrub({
       points: plot.map(([px, py], i) => ({
         x: px, y: py,
@@ -3889,21 +3909,27 @@
         ${levels.length ? `<div class="liver-stat-row"><div><small>总风险趋势</small><strong>${trendLabel}</strong></div><div><small>肝脏脂肪等级</small><strong>${low === high ? fmtNum(low, 1) : `${fmtNum(low, 1)} – ${fmtNum(high, 1)}`}</strong></div><div><small>测量次数</small><strong>${fmtNum(measureCount, 0)}</strong></div></div>` : ""}
         <div class="chart-scrub-wrap">
         <svg class="apple-svg-chart liver-trend-chart" viewBox="0 0 460 270" role="img" aria-label="最近三个月肝脏脂肪等级测量点，空心圆表示单次测量">
-          <rect x="${chartX0}" y="${y(4)}" width="${chartX1-chartX0}" height="${chartBottom-y(4)}" fill="var(--apple-green)" opacity=".10"/>
-          <rect x="${chartX0}" y="${y(7)}" width="${chartX1-chartX0}" height="${y(4)-y(7)}" fill="var(--apple-orange)" opacity=".13"/>
-          <rect x="${chartX0}" y="${chartTop}" width="${chartX1-chartX0}" height="${y(7)-chartTop}" fill="var(--apple-red)" opacity=".10"/>
+          <rect x="${chartX0}" y="${y(4)}" width="${chartX1-chartX0}" height="${chartBottom-y(4)}" fill="#91CC75" opacity=".10"/>
+          <rect x="${chartX0}" y="${y(7)}" width="${chartX1-chartX0}" height="${y(4)-y(7)}" fill="#EC8300" opacity=".13"/>
+          <rect x="${chartX0}" y="${chartTop}" width="${chartX1-chartX0}" height="${y(7)-chartTop}" fill="#D94142" opacity=".10"/>
           ${tickLevels.map(level => `<path d="M${chartX0} ${y(level)}H${chartX1}" fill="none" stroke="var(--border)" stroke-dasharray="${level === 0 || level === 10 ? "0" : "2 3"}"/><text x="${chartX0 - 10}" y="${y(level)+4}" text-anchor="end" fill="var(--text-2)" font-size="12">${level}</text>`).join("")}
-          ${plot.map(([px, py], index) => `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3" fill="none" stroke="${liverRisk(points[index].value).color}" stroke-width="1.4" stroke-opacity=".92"/>`).join("")}
-          ${chartScrubOverlay(chartX0, chartX1, chartTop, chartBottom, "var(--apple-orange)")}
+          ${plot.map(([px, py], index) => {
+            const risk = liverRisk(points[index].value);
+            return Number(points[index].blood_valid) === 1
+              ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3.5" fill="${risk.point}" stroke="none" stroke-opacity=".92"/>`
+              : `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="2.5" fill="none" stroke="${risk.point}" stroke-width="1.4" stroke-opacity=".92"/>`;
+          }).join("")}
+          ${chartScrubOverlay(chartX0, chartX1, chartTop, chartBottom, "#EC8300")}
           <text x="${chartX0}" y="246" text-anchor="start" fill="var(--text-3)" font-size="11">${escapeHtml(shortDate(chartStart))}</text>
           <text x="${chartX1}" y="246" text-anchor="end" fill="var(--text-3)" font-size="11">${escapeHtml(shortDate(Date.now()))}</text>
         </svg>
         <div class="chart-scrub-tip" style="display:none"></div>
         </div>
-        <p class="chart-scrub-hint">空心点表示单次测量，按住并左右滑动可查看具体数值</p>
+        <p class="chart-scrub-hint">实心点表示综合血液参数分析得到，空心点表示体脂秤测量估算；按住并左右滑动可查看具体数值</p>
       </div>` : '<div class="card apple-chart-card"><p class="card-note">最近三个月暂无趋势数据</p></div>'}
       ${rows ? `<div class="section-head"><h2>测量明细</h2><span>最近 12 次</span></div><div class="card"><div class="kv-list">${rows}</div></div>` : ""}
-      <p class="card-note">数据来自华为创新研究「肝脏脂肪研究」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据。</p>
+      ${bloodRows ? `<div class="section-head"><h2>血检报告</h2><span>本地研究库 · 最近 ${bloodReports.length} 次</span></div><div class="card"><div class="kv-list">${bloodRows}</div></div>` : ""}
+      <p class="card-note">数据来自华为创新研究「肝脏脂肪研究」（树兰医疗感染科医生集团），由华为智能体脂秤提供测量数据；血检数值直接读取本地研究库，不含原 App 云端合并的统计点。</p>
     `;
     bindChartScrubs(body);
   }
