@@ -270,8 +270,13 @@ def get_research(database, metric, section=None, offset=0):
             raise KeyError(section)
         ordered = sorted(records, key=lambda row: row.get("time", 0), reverse=True)
         return {"records": ordered[offset:offset + 30], "total": len(ordered)}
+    keep_lists = {"samples", "detections", "reports"}
+    if source_metric == "research_liver":
+        # The liver detail view uses the real weigh-in timestamps in details and
+        # the local blood-test values in blood_reports; never strip them to counts.
+        keep_lists |= {"details", "history", "blood_reports"}
     for key, value in list(data.items()):
-        if isinstance(value, list) and key not in ("samples", "detections", "reports"):
+        if isinstance(value, list) and key not in keep_lists:
             data.setdefault("sections", {})[key] = len(value)
             del data[key]
     return {"metric": metric, **data}
